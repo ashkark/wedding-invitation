@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    color: #292B29;
+    background-color: #F8F5EF;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: "Cormorant Garamond", Georgia, serif;
+    letter-spacing: -0.015em;
+  }
+}
+
+.luxury-hairline {
+  border-color: rgba(198, 166, 107, 0.35);
+}
+
+.editorial-card {
+  @apply bg-ivory-paper border border-gold/25 rounded-2xl shadow-card transition-all duration-300;
+}
+
+.editorial-card:hover {
+  @apply shadow-editorial border-gold/50;
+}
