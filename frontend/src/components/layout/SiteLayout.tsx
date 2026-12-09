@@ -1,10 +1,13 @@
 import React, { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { Menu, X, Sparkles, LayoutDashboard, Shield, LogOut, Globe } from "lucide-react";
+import { Menu, X, Sparkles, LayoutDashboard, Shield, LogOut } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
+import { useLocalDraftStore } from "@/stores/localDraftStore";
 import { useUiStore } from "@/stores/uiStore";
 import { LANGUAGE_OPTIONS, SupportedLang } from "@/utils/i18n";
+import { ContextualAuthModal } from "@/components/auth/ContextualAuthModal";
 import { Button, ToastViewport } from "@/components/ui/DesignSystem";
+import { ModernSelect } from "@/components/ui/ModernSelect";
 
 const NAV_LINKS = [
   { to: "/", label: "Home" },
@@ -19,10 +22,13 @@ const NAV_LINKS = [
 
 export const SiteLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const { user, clearSession } = useAuthStore();
+  const { drafts } = useLocalDraftStore();
   const { siteLang, setSiteLang, currency, setCurrency } = useUiStore();
   const navigate = useNavigate();
 
+  const localDraftCount = Object.keys(drafts || {}).length;
   const isAdmin = user?.roles?.some((r) => r !== "customer");
 
   const handleLogout = () => {
@@ -61,20 +67,17 @@ export const SiteLayout: React.FC = () => {
           </nav>
 
           <div className="hidden lg:flex items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-full border border-gold/30 bg-white px-2.5 py-1 text-xs">
-              <Globe className="h-3.5 w-3.5 text-forest" />
-              <select
-                aria-label="Website language"
+            <div className="w-36">
+              <ModernSelect
+                allowClear={false}
                 value={siteLang}
-                onChange={(e) => setSiteLang(e.target.value as SupportedLang)}
-                className="bg-transparent text-xs focus:outline-none"
-              >
-                {LANGUAGE_OPTIONS.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setSiteLang((v || "en") as SupportedLang)}
+                placeholder="Language"
+                options={LANGUAGE_OPTIONS.map((l) => ({
+                  value: l.code,
+                  label: l.label,
+                }))}
+              />
             </div>
             <button
               type="button"
@@ -109,10 +112,15 @@ export const SiteLayout: React.FC = () => {
               </>
             ) : (
               <>
-                <Link to="/login">
-                  <Button variant="ghost" size="sm">Login</Button>
-                </Link>
-                <Link to="/register">
+                {localDraftCount > 0 && (
+                  <Link to="/dashboard">
+                    <Button variant="outline" size="sm">
+                      My Invitations ({localDraftCount})
+                    </Button>
+                  </Link>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => setAuthModalOpen(true)}>Login</Button>
+                <Link to="/templates">
                   <Button variant="primary" size="sm">Get Started</Button>
                 </Link>
               </>
@@ -144,6 +152,23 @@ export const SiteLayout: React.FC = () => {
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gold/20">
+              <div className="w-36">
+                <ModernSelect
+                  allowClear={false}
+                  value={siteLang}
+                  onChange={(v) => setSiteLang((v || "en") as SupportedLang)}
+                  options={LANGUAGE_OPTIONS.map((l) => ({ value: l.code, label: l.label }))}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setCurrency(currency === "INR" ? "USD" : "INR")}
+                className="rounded-xl border border-gold/30 bg-white px-3 py-2 text-xs font-medium text-forest"
+              >
+                {currency === "INR" ? "₹ INR" : "$ USD"}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gold/20">
               {user ? (
                 <>
                   <Link to="/dashboard" onClick={() => setMobileOpen(false)}>
@@ -158,10 +183,13 @@ export const SiteLayout: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <Link to="/login" onClick={() => setMobileOpen(false)}>
-                    <Button variant="outline" size="sm">Login</Button>
-                  </Link>
-                  <Link to="/register" onClick={() => setMobileOpen(false)}>
+                  {localDraftCount > 0 && (
+                    <Link to="/dashboard" onClick={() => setMobileOpen(false)}>
+                      <Button variant="outline" size="sm">My Invitations ({localDraftCount})</Button>
+                    </Link>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => { setMobileOpen(false); setAuthModalOpen(true); }}>Login</Button>
+                  <Link to="/templates" onClick={() => setMobileOpen(false)}>
                     <Button size="sm">Get Started</Button>
                   </Link>
                 </>
@@ -219,6 +247,11 @@ export const SiteLayout: React.FC = () => {
         </div>
       </footer>
       <ToastViewport />
+      <ContextualAuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        contextMode="login"
+      />
     </div>
   );
 };

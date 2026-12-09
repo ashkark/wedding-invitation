@@ -1,20 +1,22 @@
 import React, { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, ArrowLeft, Smartphone, Monitor } from "lucide-react";
+import { Check, ArrowLeft } from "lucide-react";
 import { apiRequest } from "@/services/apiClient";
 import { TemplateItem } from "@/types/api";
 import { useAuthStore } from "@/stores/authStore";
+import { createDefaultInvitationDraft, useLocalDraftStore } from "@/stores/localDraftStore";
 import { useUiStore } from "@/stores/uiStore";
 import { formatMoneyMinor } from "@/utils/i18n";
 import { Badge, Button, Card, Skeleton } from "@/components/ui/DesignSystem";
+import { TemplateDemoView } from "@/features/templates/demo/TemplateDemo";
 
 export const TemplateDetailPage: React.FC = () => {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuthStore();
+  const { accessToken } = useAuthStore();
+  const { upsertDraft } = useLocalDraftStore();
   const { currency, pushToast } = useUiStore();
-  const [viewMode, setViewMode] = useState<"desktop" | "mobile">("desktop");
 
   const { data, isLoading } = useQuery({
     queryKey: ["template-detail", slug],
@@ -35,12 +37,23 @@ export const TemplateDetailPage: React.FC = () => {
       }),
     onSuccess: (res) => {
       pushToast("Draft invitation initialized!", "success");
-      navigate(`/builder/${res.data.id}`);
+      navigate(`/edit/${res.data.id}?template=${slug || ""}`);
     },
-    onError: () => {
-      if (!user) navigate(`/login?next=/templates/${slug}`);
+    onError: (err: any) => {
+      pushToast(err?.message || "Could not create draft", "error");
     },
   });
+
+  const handleStartTemplate = (selectedTpl: TemplateItem) => {
+    if (!accessToken) {
+      const localDraft = createDefaultInvitationDraft(selectedTpl);
+      upsertDraft(localDraft);
+      pushToast("Opened in instant editor! Auto-saving on this device.", "info");
+      navigate(`/edit/${localDraft.id}?template=${selectedTpl.slug}`);
+      return;
+    }
+    startInvite.mutate(selectedTpl);
+  };
 
   if (isLoading) return <div className="mx-auto max-w-6xl p-8"><Skeleton className="h-[520px]" /></div>;
   const tpl = data?.data;
@@ -55,23 +68,10 @@ export const TemplateDetailPage: React.FC = () => {
       <div className="grid gap-10 lg:grid-cols-12">
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-widest text-gold-deep">Interactive Design Preview</span>
-            <div className="flex gap-2">
-              <Button size="sm" variant={viewMode === "desktop" ? "primary" : "outline"} onClick={() => setViewMode("desktop")}>
-                <Monitor className="h-3.5 w-3.5" /> Desktop
-              </Button>
-              <Button size="sm" variant={viewMode === "mobile" ? "primary" : "outline"} onClick={() => setViewMode("mobile")}>
-                <Smartphone className="h-3.5 w-3.5" /> Mobile
-              </Button>
-            </div>
+            <span className="text-xs font-semibold uppercase tracking-widest text-gold-deep">Live Demo · sample details</span>
+            <Link to={`/templates/${tpl.slug}/demo`} className="text-xs font-semibold text-forest underline">Open full page</Link>
           </div>
-          <div className="flex justify-center rounded-3xl border border-gold/30 bg-ivory-warm p-6">
-            <img
-              src={viewMode === "desktop" ? tpl.preview_desktop_url : tpl.preview_mobile_url}
-              alt={tpl.name}
-              className={viewMode === "desktop" ? "w-full rounded-xl shadow-lg" : "max-h-[620px] rounded-3xl border-4 border-charcoal shadow-2xl"}
-            />
-          </div>
+          <TemplateDemoView slug={tpl.slug} scrollHeight="680px" />
         </div>
 
         <div className="lg:col-span-5 space-y-6">
@@ -114,7 +114,7 @@ export const TemplateDetailPage: React.FC = () => {
               </div>
             </div>
 
-            <Button size="lg" className="w-full" loading={startInvite.isPending} onClick={() => startInvite.mutate(tpl)}>
+            <Button size="lg" className="w-full" loading={startInvite.isPending} onClick={() => handleStartTemplate(tpl)}>
               Customize & Use This Template
             </Button>
           </Card>

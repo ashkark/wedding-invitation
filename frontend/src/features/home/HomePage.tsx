@@ -8,6 +8,7 @@ import { TemplateItem, VideoTemplateItem } from "@/types/api";
 import { useUiStore } from "@/stores/uiStore";
 import { formatMoneyMinor, t } from "@/utils/i18n";
 import { Badge, Button, Card } from "@/components/ui/DesignSystem";
+import { TemplatePreviewButton, TemplateQuickViewTrigger } from "@/features/templates/demo/TemplateDemo";
 
 const CULTURES = [
   { label: "Kerala Traditional", query: "state=Kerala", tag: "Kasavu & Mural" },
@@ -98,9 +99,12 @@ export const HomePage: React.FC = () => {
             <div className="relative mx-auto max-w-md rounded-3xl border border-gold/40 bg-forest p-5 shadow-2xl">
               <div className="grid grid-cols-2 gap-3">
                 {(featuredTemplates?.data || []).slice(0, 2).map((tpl) => (
-                  <Link key={tpl.id} to={`/templates/${tpl.slug}`} className="group overflow-hidden rounded-2xl border border-gold/30 bg-ivory-paper">
-                    <img src={tpl.thumbnail_url} alt={tpl.name} className="h-64 w-full object-cover transition-transform duration-500 group-hover:scale-105" />
-                  </Link>
+                  <div key={tpl.id} className="group relative overflow-hidden rounded-2xl border border-gold/30 bg-ivory-paper">
+                    <TemplateQuickViewTrigger slug={tpl.slug} name={tpl.name} className="block w-full">
+                      <img src={tpl.thumbnail_url} alt={tpl.name} className="h-64 w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                    </TemplateQuickViewTrigger>
+                    <TemplatePreviewButton slug={tpl.slug} name={tpl.name} variant="primary" className="absolute bottom-2 left-1/2 -translate-x-1/2 shadow-md" />
+                  </div>
                 ))}
               </div>
               <div className="mt-4 flex items-center justify-between rounded-2xl bg-ivory/10 px-4 py-3 text-ivory backdrop-blur-sm">
@@ -131,9 +135,9 @@ export const HomePage: React.FC = () => {
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {(featuredTemplates?.data || []).slice(0, 8).map((tpl) => (
             <Card key={tpl.id} className="group overflow-hidden p-0">
-              <Link to={`/templates/${tpl.slug}`} className="block overflow-hidden bg-ivory-warm">
+              <TemplateQuickViewTrigger slug={tpl.slug} name={tpl.name} className="block w-full overflow-hidden bg-ivory-warm">
                 <img src={tpl.thumbnail_url} alt={tpl.name} className="h-72 w-full object-cover transition-transform duration-500 group-hover:scale-105" loading="lazy" />
-              </Link>
+              </TemplateQuickViewTrigger>
               <div className="p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <Badge variant={tpl.is_premium ? "gold" : "sage"}>
@@ -143,6 +147,7 @@ export const HomePage: React.FC = () => {
                 </div>
                 <h3 className="font-serif text-xl font-semibold text-forest truncate">{tpl.name}</h3>
                 <p className="text-xs text-charcoal/70">{tpl.category_name}</p>
+                <TemplatePreviewButton slug={tpl.slug} name={tpl.name} variant="outline" className="w-full" label="Preview demo" />
               </div>
             </Card>
           ))}

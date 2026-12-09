@@ -1,9 +1,11 @@
 """Authentication, refresh token rotation, password reset, and DPDP data governance API."""
 
 from datetime import datetime, timedelta, timezone
+import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, Request
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,9 +22,11 @@ from app.core.security import (
     verify_password,
 )
 from app.models import (
+    AuthOTPCode,
     Guest,
     Invitation,
     LoginSession,
+    OAuthIdentity,
     PasswordResetToken,
     PaymentOrder,
     RefreshToken,
@@ -32,9 +36,15 @@ from app.models import (
 )
 from app.schemas.auth import (
     AuthTokenResponse,
+    FacebookOAuthRequest,
     ForgotPasswordRequest,
+    GoogleOAuthRequest,
     LoginRequest,
     LogoutRequest,
+    MobileLoginRequest,
+    MobileRegisterRequest,
+    OTPSendRequest,
+    OTPVerifyRequest,
     ProfileUpdateRequest,
     RefreshRequest,
     RegisterRequest,
@@ -42,7 +52,11 @@ from app.schemas.auth import (
     UserProfileResponse,
 )
 from app.schemas.common import APIResponse
-from app.services.notification_service import create_in_app_notification, dispatch_templated_email
+from app.services.notification_service import (
+    create_in_app_notification,
+    dispatch_templated_email,
+    dispatch_whatsapp_notification,
+)
 from app.services.rbac_service import assign_role_to_user, get_user_roles_and_permissions
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -164,6 +178,332 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     tokens = _issue_session_tokens(db, user=user, request=request)
     db.commit()
     return APIResponse(message="Logged in successfully.", data=tokens)
+
+
+def _normalize_phone(raw: str) -> str:
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if raw.strip().startswith("+"):
+        return f"+{digits}"
+    return f"+{digits}"
+
+
+def _find_or_create_oauth_user(
+    db: Session,
+    *,
+    provider: str,
+    provider_user_id: str,
+    email: str | None,
+    full_name: str,
+) -> User:
+    ident = db.scalar(
+        select(OAuthIdentity).where(
+            OAuthIdentity.provider == provider,
+            OAuthIdentity.provider_user_id == provider_user_id,
+        )
+    )
+    if ident:
+        user = db.get(User, ident.user_id)
+        if user and user.deleted_at is None:
+            return user
+
+    clean_email = (email or f"{provider}_{provider_user_id}@oauth.pranaya.local").lower().strip()
+    user = db.scalar(select(User).where(User.email == clean_email, User.deleted_at.is_(None)))
+    if not user:
+        user = User(
+            email=clean_email,
+            full_name=full_name or clean_email.split("@")[0].title(),
+            password_hash=hash_password(generate_secure_token(24)),
+            is_active=True,
+            is_verified=True,
+            privacy_consent_at=utcnow(),
+            last_login_at=utcnow(),
+        )
+        db.add(user)
+        db.flush()
+        assign_role_to_user(db, user.id, "customer")
+        db.flush()
+
+    if not ident:
+        db.add(
+            OAuthIdentity(
+                user_id=user.id,
+                provider=provider,
+                provider_user_id=provider_user_id,
+                email=clean_email,
+            )
+        )
+    return user
+
+
+@router.get("/providers", response_model=APIResponse[dict])
+def get_auth_providers():
+    settings = get_settings()
+    return APIResponse(
+        data={
+            "email_otp_enabled": True,
+            "email_password_enabled": True,
+            "mobile_password_enabled": True,
+            "mobile_otp_enabled": True,
+            "mobile_otp_whatsapp_ready": bool(settings.WHATSAPP_ACCESS_TOKEN),
+            "google_enabled": bool(settings.GOOGLE_OAUTH_CLIENT_ID),
+            "google_client_id": settings.GOOGLE_OAUTH_CLIENT_ID,
+            "facebook_enabled": bool(settings.FACEBOOK_APP_ID),
+            "facebook_app_id": settings.FACEBOOK_APP_ID,
+            "is_development": settings.APP_ENV != "production",
+        }
+    )
+
+
+@router.post("/email-otp/send", response_model=APIResponse[dict], dependencies=[Depends(rate_limit("email_otp", 10, 60))])
+def send_email_otp(payload: OTPSendRequest, db: Session = Depends(get_db)):
+    email = payload.identifier.lower().strip()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    db.add(
+        AuthOTPCode(
+            identifier=email,
+            channel="email",
+            code_hash=hash_token(f"email:{email}:{code}"),
+            expires_at=utcnow() + timedelta(minutes=10),
+        )
+    )
+    dispatch_templated_email(
+        db,
+        user_id=None,
+        recipient_email=email,
+        template_code="email_login_otp",
+        variables={"otp_code": code},
+        fallback_subject=f"Your Pranaya Studio Login Code: {code}",
+        fallback_html="<p>Use this 6-digit verification code to sign in to Pranaya Studio: <strong>{{otp_code}}</strong> (valid for 10 minutes).</p>",
+    )
+    db.commit()
+    settings = get_settings()
+    data: dict = {"sent": True, "channel": "email"}
+    if settings.APP_ENV != "production" and not settings.SMTP_HOST:
+        data["dev_otp"] = code
+    return APIResponse(message="6-digit verification code sent to email.", data=data)
+
+
+@router.post("/email-otp/verify", response_model=APIResponse[AuthTokenResponse])
+def verify_email_otp(payload: OTPVerifyRequest, request: Request, db: Session = Depends(get_db)):
+    email = payload.identifier.lower().strip()
+    digest = hash_token(f"email:{email}:{payload.code.strip()}")
+    now = utcnow()
+    rec = db.scalar(
+        select(AuthOTPCode)
+        .where(
+            AuthOTPCode.identifier == email,
+            AuthOTPCode.channel == "email",
+            AuthOTPCode.code_hash == digest,
+            AuthOTPCode.used_at.is_(None),
+        )
+        .order_by(AuthOTPCode.created_at.desc())
+    )
+    if not rec:
+        raise UnauthorizedError("Invalid or expired verification code.")
+    exp = rec.expires_at if rec.expires_at.tzinfo else rec.expires_at.replace(tzinfo=timezone.utc)
+    if exp < now:
+        raise UnauthorizedError("Verification code has expired.")
+    rec.used_at = now
+
+    user = db.scalar(select(User).where(User.email == email, User.deleted_at.is_(None)))
+    if not user:
+        user = User(
+            email=email,
+            full_name=(payload.full_name or email.split("@")[0]).title(),
+            password_hash=hash_password(generate_secure_token(24)),
+            is_active=True,
+            is_verified=True,
+            privacy_consent_at=now,
+            last_login_at=now,
+        )
+        db.add(user)
+        db.flush()
+        assign_role_to_user(db, user.id, "customer")
+        db.flush()
+    else:
+        user.is_verified = True
+        user.last_login_at = now
+
+    tokens = _issue_session_tokens(db, user=user, request=request)
+    db.commit()
+    return APIResponse(message="Email verified and signed in.", data=tokens)
+
+
+@router.post("/mobile/register", response_model=APIResponse[AuthTokenResponse])
+def register_with_mobile(payload: MobileRegisterRequest, request: Request, db: Session = Depends(get_db)):
+    phone = _normalize_phone(payload.phone)
+    if db.scalar(select(User).where(User.phone == phone, User.deleted_at.is_(None))):
+        raise ConflictError("An account with this mobile number already exists.")
+    email = (payload.email or f"{phone.replace('+', '')}@mobile.pranaya.local").lower()
+    if db.scalar(select(User).where(User.email == email, User.deleted_at.is_(None))):
+        raise ConflictError("Email already registered.")
+
+    user = User(
+        email=email,
+        phone=phone,
+        full_name=payload.full_name.strip(),
+        password_hash=hash_password(payload.password),
+        preferred_language=payload.preferred_language,
+        is_active=True,
+        is_verified=False,
+        privacy_consent_at=utcnow(),
+        last_login_at=utcnow(),
+    )
+    db.add(user)
+    db.flush()
+    assign_role_to_user(db, user.id, "customer")
+    db.flush()
+    tokens = _issue_session_tokens(db, user=user, request=request)
+    db.commit()
+    return APIResponse(message="Mobile account created.", data=tokens)
+
+
+@router.post("/mobile/login", response_model=APIResponse[AuthTokenResponse])
+def login_with_mobile(payload: MobileLoginRequest, request: Request, db: Session = Depends(get_db)):
+    phone = _normalize_phone(payload.phone)
+    user = db.scalar(select(User).where(User.phone == phone, User.deleted_at.is_(None)))
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise UnauthorizedError("Invalid mobile number or password.")
+    if not user.is_active or user.is_suspended:
+        raise ForbiddenError("Account is suspended or inactive.")
+    user.last_login_at = utcnow()
+    tokens = _issue_session_tokens(db, user=user, request=request)
+    db.commit()
+    return APIResponse(message="Signed in with mobile number.", data=tokens)
+
+
+@router.post("/mobile/otp/send", response_model=APIResponse[dict], dependencies=[Depends(rate_limit("mobile_otp", 8, 60))])
+def send_mobile_otp(payload: OTPSendRequest, db: Session = Depends(get_db)):
+    phone = _normalize_phone(payload.identifier)
+    code = f"{secrets.randbelow(900000) + 100000}"
+    db.add(
+        AuthOTPCode(
+            identifier=phone,
+            channel="mobile",
+            code_hash=hash_token(f"mobile:{phone}:{code}"),
+            expires_at=utcnow() + timedelta(minutes=10),
+        )
+    )
+    settings = get_settings()
+    if settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID:
+        dispatch_whatsapp_notification(
+            db,
+            user_id=None,
+            recipient_phone=phone,
+            template_code="login_otp",
+            variables=[code],
+        )
+    db.commit()
+    data: dict = {"sent": True, "channel": "mobile"}
+    if settings.APP_ENV != "production":
+        data["dev_otp"] = code
+    return APIResponse(message="6-digit OTP issued for mobile verification.", data=data)
+
+
+@router.post("/mobile/otp/verify", response_model=APIResponse[AuthTokenResponse])
+def verify_mobile_otp(payload: OTPVerifyRequest, request: Request, db: Session = Depends(get_db)):
+    phone = _normalize_phone(payload.identifier)
+    digest = hash_token(f"mobile:{phone}:{payload.code.strip()}")
+    now = utcnow()
+    rec = db.scalar(
+        select(AuthOTPCode)
+        .where(
+            AuthOTPCode.identifier == phone,
+            AuthOTPCode.channel == "mobile",
+            AuthOTPCode.code_hash == digest,
+            AuthOTPCode.used_at.is_(None),
+        )
+        .order_by(AuthOTPCode.created_at.desc())
+    )
+    if not rec:
+        raise UnauthorizedError("Invalid or expired mobile OTP.")
+    exp = rec.expires_at if rec.expires_at.tzinfo else rec.expires_at.replace(tzinfo=timezone.utc)
+    if exp < now:
+        raise UnauthorizedError("Mobile OTP has expired.")
+    rec.used_at = now
+
+    user = db.scalar(select(User).where(User.phone == phone, User.deleted_at.is_(None)))
+    if not user:
+        user = User(
+            email=f"{phone.replace('+', '')}@mobile.pranaya.local",
+            phone=phone,
+            full_name=(payload.full_name or f"Guest {phone[-4:]}"),
+            password_hash=hash_password(generate_secure_token(24)),
+            is_active=True,
+            is_verified=True,
+            privacy_consent_at=now,
+            last_login_at=now,
+        )
+        db.add(user)
+        db.flush()
+        assign_role_to_user(db, user.id, "customer")
+        db.flush()
+    else:
+        user.is_verified = True
+        user.last_login_at = now
+
+    tokens = _issue_session_tokens(db, user=user, request=request)
+    db.commit()
+    return APIResponse(message="Mobile number verified and signed in.", data=tokens)
+
+
+@router.post("/oauth/google", response_model=APIResponse[AuthTokenResponse])
+def oauth_google(payload: GoogleOAuthRequest, request: Request, db: Session = Depends(get_db)):
+    settings = get_settings()
+    if not settings.GOOGLE_OAUTH_CLIENT_ID:
+        raise UnauthorizedError("Google Sign-In requires GOOGLE_OAUTH_CLIENT_ID in environment configuration.")
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": payload.id_token},
+            )
+            resp.raise_for_status()
+            info = resp.json()
+    except Exception as exc:
+        raise UnauthorizedError("Could not verify Google ID token.") from exc
+
+    if info.get("aud") != settings.GOOGLE_OAUTH_CLIENT_ID:
+        raise UnauthorizedError("Google token audience mismatch.")
+
+    user = _find_or_create_oauth_user(
+        db,
+        provider="google",
+        provider_user_id=str(info["sub"]),
+        email=info.get("email"),
+        full_name=info.get("name") or "Google User",
+    )
+    tokens = _issue_session_tokens(db, user=user, request=request)
+    db.commit()
+    return APIResponse(message="Signed in with Google.", data=tokens)
+
+
+@router.post("/oauth/facebook", response_model=APIResponse[AuthTokenResponse])
+def oauth_facebook(payload: FacebookOAuthRequest, request: Request, db: Session = Depends(get_db)):
+    settings = get_settings()
+    if not settings.FACEBOOK_APP_ID:
+        raise UnauthorizedError("Facebook Login requires FACEBOOK_APP_ID in environment configuration.")
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(
+                "https://graph.facebook.com/me",
+                params={"fields": "id,name,email", "access_token": payload.access_token},
+            )
+            resp.raise_for_status()
+            info = resp.json()
+    except Exception as exc:
+        raise UnauthorizedError("Could not verify Facebook access token.") from exc
+
+    user = _find_or_create_oauth_user(
+        db,
+        provider="facebook",
+        provider_user_id=str(info["id"]),
+        email=info.get("email"),
+        full_name=info.get("name") or "Facebook User",
+    )
+    tokens = _issue_session_tokens(db, user=user, request=request)
+    db.commit()
+    return APIResponse(message="Signed in with Facebook.", data=tokens)
 
 
 @router.post("/refresh", response_model=APIResponse[AuthTokenResponse])

@@ -1,9 +1,11 @@
-import React, { useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/services/apiClient";
 import { InvitationData } from "@/types/api";
+import { useAuthStore } from "@/stores/authStore";
 import { useUiStore } from "@/stores/uiStore";
+import { ContextualAuthModal } from "@/components/auth/ContextualAuthModal";
 import { ConfigurableInvitationView } from "@/components/invitation/ConfigurableInvitationView";
 import { Button, Card, Input, Skeleton } from "@/components/ui/DesignSystem";
 
@@ -115,6 +117,58 @@ export const FamilyContributorPage: React.FC = () => {
           </div>
         ))}
       </Card>
+    </div>
+  );
+};
+
+export const JoinCoEditPage: React.FC = () => {
+  const { token } = useParams();
+  const navigate = useNavigate();
+  const { accessToken } = useAuthStore();
+  const { pushToast } = useUiStore();
+  const [authOpen, setAuthOpen] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const joinNow = async () => {
+    if (!token) return;
+    try {
+      const res = await apiRequest<{ invitation_id: string; slug: string }>(`/invitations/join/${token}`, {
+        method: "POST",
+      });
+      pushToast("Joined wedding invitation as co-editor!", "success");
+      navigate(`/edit/${res.data.invitation_id}`, { replace: true });
+    } catch (e: any) {
+      setErrorMsg(e.message || "Invalid or expired co-editing link.");
+    }
+  };
+
+  useEffect(() => {
+    if (accessToken) {
+      joinNow();
+    } else {
+      setAuthOpen(true);
+    }
+  }, [accessToken, token]);
+
+  return (
+    <div className="mx-auto max-w-md px-4 py-16 text-center">
+      <Card className="space-y-4">
+        <h1 className="font-serif text-3xl font-semibold text-forest">Co-Editing Invitation</h1>
+        {errorMsg ? (
+          <p className="text-sm text-red-600">{errorMsg}</p>
+        ) : (
+          <p className="text-sm text-charcoal/75">
+            {accessToken ? "Accepting your co-editor access..." : "Sign in to join and co-edit this wedding invitation."}
+          </p>
+        )}
+        {!accessToken && <Button onClick={() => setAuthOpen(true)}>Sign In to Join</Button>}
+      </Card>
+      <ContextualAuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        contextMode="login"
+        onAuthenticated={() => joinNow()}
+      />
     </div>
   );
 };

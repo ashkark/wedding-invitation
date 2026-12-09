@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     MAX_UPLOAD_SIZE_MB: int = 15
 
+    # Social OAuth (Free tier OAuth 2.0 providers)
+    GOOGLE_OAUTH_CLIENT_ID: str = ""
+    FACEBOOK_APP_ID: str = ""
+    FACEBOOK_APP_SECRET: str = ""
+
+    # Free Trial Defaults (configurable)
+    TRIAL_DURATION_DAYS: int = 3
+    TRIAL_GUEST_VIEW_LIMIT: int = 20
+
     # Payments (Razorpay primary; Cashfree extensible)
     PAYMENT_PROVIDER: str = "razorpay"
     RAZORPAY_KEY_ID: str = ""

@@ -12,3 +12,6 @@ const mockStorage = {
 
 Object.defineProperty(window, "localStorage", { value: mockStorage, configurable: true });
 Object.defineProperty(globalThis, "localStorage", { value: mockStorage, configurable: true });
+
+// jsdom has no scrolling; pages call window.scrollTo on navigation.
+window.scrollTo = (() => {}) as typeof window.scrollTo;

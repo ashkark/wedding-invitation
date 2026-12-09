@@ -54,25 +54,73 @@ def seed_templates_and_assets(db: Session, storage: StorageProvider) -> int:
 
     specs = build_105_templates()
     created_count = 0
-    for idx, spec in enumerate(specs):
-        existing_tpl = db.scalar(select(Template).where(Template.slug == spec["slug"]))
-        if existing_tpl:
-            continue
 
-        # Generate and upload unique SVG bundle to public storage
-        svg_bundle = generate_template_svg_bundle(spec)
-        urls: dict[str, str] = {}
-        keys: dict[str, str] = {}
-        for asset_type, data in svg_bundle.items():
-            storage_key = f"templates/{spec['slug']}/{asset_type}.svg"
+    def _upload_bundle(spec_item: dict) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+        bundle = generate_template_svg_bundle(spec_item)
+        urls_out: dict[str, str] = {}
+        keys_out: dict[str, str] = {}
+        mimes_out: dict[str, str] = {}
+        for raw_key, data in bundle.items():
+            if raw_key == "background_webp":
+                asset_type = "background"
+                ext = "webp"
+                mime = "image/webp"
+            else:
+                asset_type = raw_key
+                ext = "svg"
+                mime = "image/svg+xml"
+            storage_key = f"templates/{spec_item['slug']}/{asset_type}.{ext}"
             storage.upload_bytes(
                 bucket_kind="public",
                 key=storage_key,
                 data=data,
-                content_type="image/svg+xml",
+                content_type=mime,
             )
-            keys[asset_type] = storage_key
-            urls[asset_type] = storage.get_public_url(storage_key)
+            keys_out[asset_type] = storage_key
+            urls_out[asset_type] = storage.get_public_url(storage_key)
+            mimes_out[asset_type] = mime
+        return urls_out, keys_out, mimes_out
+
+    for idx, spec in enumerate(specs):
+        existing_tpl = db.scalar(select(Template).where(Template.slug == spec["slug"]))
+        if existing_tpl is None and spec.get("legacy_code"):
+            # Renamed template: adopt the row seeded under its previous code so invitations keep their template.
+            existing_tpl = db.scalar(select(Template).where(Template.code == spec["legacy_code"]))
+        if existing_tpl:
+            renamed = existing_tpl.slug != spec["slug"] or existing_tpl.name != spec["name"]
+            if renamed:
+                existing_tpl.code = spec["code"]
+                existing_tpl.slug = spec["slug"]
+                existing_tpl.name = spec["name"]
+                existing_tpl.description = spec["description"]
+            stale_artwork = (existing_tpl.design_config or {}).get("artwork_version") != spec["design_config"].get("artwork_version")
+            existing_tpl.design_config = spec["design_config"]
+            has_webp_bg = any(
+                a.asset_type == "background" and a.storage_key.endswith(".webp")
+                for a in existing_tpl.assets
+            )
+            if renamed or stale_artwork or not has_webp_bg:
+                urls, keys, mimes = _upload_bundle(spec)
+                existing_tpl.thumbnail_url = urls["thumbnail"]
+                existing_tpl.preview_desktop_url = urls["desktop_preview"]
+                existing_tpl.preview_mobile_url = urls["mobile_preview"]
+                existing_tpl.assets.clear()
+                db.flush()
+                for order_i, (asset_type, storage_key) in enumerate(keys.items()):
+                    db.add(
+                        TemplateAsset(
+                            template_id=existing_tpl.id,
+                            asset_type=asset_type,
+                            storage_key=storage_key,
+                            public_url=urls[asset_type],
+                            mime_type=mimes[asset_type],
+                            display_order=order_i,
+                        )
+                    )
+            continue
+
+        # Generate and upload unique SVG + WebP painted background bundle to public storage
+        urls, keys, mimes = _upload_bundle(spec)
 
         cat = cat_map.get(spec["category_slug"]) or next(iter(cat_map.values()))
         tpl = Template(
@@ -110,7 +158,7 @@ def seed_templates_and_assets(db: Session, storage: StorageProvider) -> int:
                     asset_type=asset_type,
                     storage_key=storage_key,
                     public_url=urls[asset_type],
-                    mime_type="image/svg+xml",
+                    mime_type=mimes[asset_type],
                     display_order=order_i,
                 )
             )

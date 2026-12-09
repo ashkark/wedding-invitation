@@ -1,5 +1,5 @@
-import React from "react";
-import { X, CheckCircle2, AlertCircle, Info } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { X, CheckCircle2, AlertCircle, Info, Check, ChevronDown } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { useUiStore } from "@/stores/uiStore";
@@ -119,21 +119,138 @@ export const Textarea = React.forwardRef<
 export const Select = React.forwardRef<
   HTMLSelectElement,
   React.SelectHTMLAttributes<HTMLSelectElement> & { label?: string }
->(({ label, className, children, ...props }, ref) => (
-  <div className="space-y-1.5">
-    {label && <label className="block text-xs font-medium uppercase tracking-wider text-charcoal/70">{label}</label>}
-    <select
-      ref={ref}
-      className={cn(
-        "w-full rounded-xl border border-gold/30 bg-white px-3.5 py-2.5 text-sm text-charcoal focus:border-forest focus:outline-none focus:ring-2 focus:ring-forest/15",
-        className
+>(({ label, className, children, value, defaultValue, onChange, name, disabled, ...props }, ref) => {
+  const [open, setOpen] = useState(false);
+  const [internalVal, setInternalVal] = useState<string>(
+    String(value ?? defaultValue ?? "")
+  );
+  const rootRef = useRef<HTMLDivElement>(null);
+  const nativeRef = useRef<HTMLSelectElement | null>(null);
+
+  const options = React.Children.toArray(children)
+    .filter((child): child is React.ReactElement<any> => React.isValidElement(child))
+    .map((child) => ({
+      value: String(child.props.value ?? ""),
+      label: String(child.props.children ?? child.props.value ?? ""),
+      disabled: Boolean(child.props.disabled),
+    }));
+
+  const currentVal = value !== undefined ? String(value) : internalVal;
+  const selectedOpt =
+    options.find((o) => o.value === currentVal) || options[0];
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, []);
+
+  const choose = (nextVal: string) => {
+    setInternalVal(nextVal);
+    if (nativeRef.current) {
+      nativeRef.current.value = nextVal;
+    }
+    onChange?.({
+      target: { value: nextVal, name: name || "" },
+      currentTarget: { value: nextVal, name: name || "" },
+    } as unknown as React.ChangeEvent<HTMLSelectElement>);
+    setOpen(false);
+  };
+
+  return (
+    <div ref={rootRef} className="relative space-y-1.5">
+      {label && (
+        <label className="block text-[11px] font-semibold uppercase tracking-wider text-charcoal/70">
+          {label}
+        </label>
       )}
-      {...props}
-    >
-      {children}
-    </select>
-  </div>
-));
+      <select
+        ref={(node) => {
+          nativeRef.current = node;
+          if (typeof ref === "function") ref(node);
+          else if (ref) (ref as React.MutableRefObject<HTMLSelectElement | null>).current = node;
+        }}
+        name={name}
+        value={currentVal}
+        disabled={disabled}
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          setInternalVal(e.target.value);
+          onChange?.(e);
+        }}
+        className="sr-only"
+        {...props}
+      >
+        {children}
+      </select>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={() => !disabled && setOpen((o) => !o)}
+        className={cn(
+          "flex w-full items-center justify-between gap-2 rounded-xl border bg-white/95 py-2.5 pl-3.5 pr-3 text-left text-sm font-medium text-charcoal shadow-sm transition-all",
+          open ? "border-forest ring-2 ring-forest/15" : "border-gold/30 hover:border-forest/55",
+          disabled && "cursor-not-allowed opacity-50 bg-ivory-warm",
+          className
+        )}
+      >
+        <span className="truncate">{selectedOpt?.label || "Select..."}</span>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 text-charcoal/55 transition-transform duration-200",
+            open && "rotate-180 text-forest"
+          )}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute left-0 right-0 z-50 mt-1.5 max-h-60 overflow-y-auto rounded-2xl border border-gold/30 bg-white/95 p-1.5 shadow-2xl backdrop-blur-md"
+        >
+          {options.map((opt) => {
+            const active = opt.value === currentVal;
+            return (
+              <button
+                key={`${opt.value}-${opt.label}`}
+                type="button"
+                role="option"
+                disabled={opt.disabled}
+                aria-selected={active}
+                onClick={() => choose(opt.value)}
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors",
+                  active
+                    ? "bg-forest font-medium text-ivory shadow-sm"
+                    : "text-charcoal hover:bg-ivory-warm",
+                  opt.disabled && "opacity-40 cursor-not-allowed"
+                )}
+              >
+                <span className="truncate">{opt.label}</span>
+                {active && <Check className="h-3.5 w-3.5 shrink-0 text-gold" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});
 
 export const Modal: React.FC<{
   open: boolean;

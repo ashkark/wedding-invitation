@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import uuid
 
 from PIL import Image
 import qrcode
@@ -27,14 +28,15 @@ def send_email_task(self, log_id: str, to_email: str, subject: str, html_body: s
     try:
         provider = get_email_provider()
         msg_id = provider.send_email(to_email=to_email, subject=subject, html_body=html_body)
-        log = db.get(EmailLog, log_id)
+        parsed_id = uuid.UUID(str(log_id))
+        log = db.get(EmailLog, parsed_id)
         if log:
             log.status = "sent"
             log.provider_message_id = msg_id
             db.commit()
         return {"status": "sent", "message_id": msg_id}
     except Exception as exc:
-        log = db.get(EmailLog, log_id)
+        log = db.get(EmailLog, uuid.UUID(str(log_id)))
         if log:
             log.status = "failed"
             log.error_message = str(exc)
@@ -54,14 +56,14 @@ def send_whatsapp_task(
         res = provider.send_template_message(
             to_phone=to_phone, template_name=template_name, variables=variables
         )
-        log = db.get(WhatsAppLog, log_id)
+        log = db.get(WhatsAppLog, uuid.UUID(str(log_id)))
         if log:
             log.status = res["status"]
             log.provider_message_id = res.get("message_id")
             db.commit()
         return res
     except Exception as exc:
-        log = db.get(WhatsAppLog, log_id)
+        log = db.get(WhatsAppLog, uuid.UUID(str(log_id)))
         if log:
             log.status = "failed"
             log.error_message = str(exc)

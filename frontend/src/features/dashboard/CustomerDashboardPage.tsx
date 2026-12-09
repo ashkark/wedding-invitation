@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,38 +16,74 @@ import {
   Download,
   Trash2,
   ExternalLink,
+  Share2,
+  CloudUpload,
+  Clock,
+  Sparkles,
 } from "lucide-react";
 import { apiRequest } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
+import { useLocalDraftStore } from "@/stores/localDraftStore";
 import { useUiStore } from "@/stores/uiStore";
 import { formatMoneyMinor } from "@/utils/i18n";
+import { ContextualAuthModal } from "@/components/auth/ContextualAuthModal";
 import { Badge, Button, Card, ConfirmDialog, Input, Textarea } from "@/components/ui/DesignSystem";
+import { TemplatePreviewButton, TemplateQuickViewTrigger } from "@/features/templates/demo/TemplateDemo";
 
 export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initialTab = "overview" }) => {
   const [tab, setTab] = useState(initialTab);
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user, clearSession, setUser } = useAuthStore();
+  const { user, accessToken, clearSession, setUser } = useAuthStore();
+  const { drafts, upsertDraft, deleteDraft } = useLocalDraftStore();
   const { currency, pushToast } = useUiStore();
 
+  const [authOpen, setAuthOpen] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketMsg, setTicketMsg] = useState("");
   const [profileName, setProfileName] = useState(user?.full_name || "");
   const [profilePhone, setProfilePhone] = useState(user?.phone || "");
 
-  const { data: invitesRes } = useQuery({ queryKey: ["my-invitations"], queryFn: () => apiRequest<any[]>("/invitations") });
-  const { data: videosRes } = useQuery({ queryKey: ["my-video-orders"], queryFn: () => apiRequest<any[]>("/video-orders") });
-  const { data: wishlistRes } = useQuery({ queryKey: ["my-wishlist"], queryFn: () => apiRequest<any[]>("/wishlist") });
-  const { data: paymentsRes } = useQuery({ queryKey: ["my-payments"], queryFn: () => apiRequest<any[]>("/payments/history") });
-  const { data: notesRes } = useQuery({ queryKey: ["my-notifications"], queryFn: () => apiRequest<any[]>("/notifications") });
-  const { data: ticketsRes } = useQuery({ queryKey: ["my-tickets"], queryFn: () => apiRequest<any[]>("/support/tickets") });
+  const { data: invitesRes } = useQuery({ queryKey: ["my-invitations"], enabled: Boolean(accessToken), queryFn: () => apiRequest<any[]>("/invitations") });
+  const { data: videosRes } = useQuery({ queryKey: ["my-video-orders"], enabled: Boolean(accessToken), queryFn: () => apiRequest<any[]>("/video-orders") });
+  const { data: wishlistRes } = useQuery({ queryKey: ["my-wishlist"], enabled: Boolean(accessToken), queryFn: () => apiRequest<any[]>("/wishlist") });
+  const { data: paymentsRes } = useQuery({ queryKey: ["my-payments"], enabled: Boolean(accessToken), queryFn: () => apiRequest<any[]>("/payments/history") });
+  const { data: notesRes } = useQuery({ queryKey: ["my-notifications"], enabled: Boolean(accessToken), queryFn: () => apiRequest<any[]>("/notifications") });
+  const { data: ticketsRes } = useQuery({ queryKey: ["my-tickets"], enabled: Boolean(accessToken), queryFn: () => apiRequest<any[]>("/support/tickets") });
 
-  const invites = invitesRes?.data || [];
+  const localInvites = useMemo(() => {
+    return Object.values(drafts || {}).map((d) => ({
+      id: d.id,
+      slug: d.slug,
+      title: d.title || `${d.couple_details.bride_full_name || "Bride"} & ${d.couple_details.groom_full_name || "Groom"}`,
+      bride_name: d.couple_details.bride_display_name || d.couple_details.bride_full_name || "Bride",
+      groom_name: d.couple_details.groom_display_name || d.couple_details.groom_full_name || "Groom",
+      template_slug: d.template?.slug || "",
+      template_thumbnail: d.template?.thumbnail_url || "",
+      status: d.status || "local_draft",
+      is_local: true,
+      is_paid: false,
+      is_trial: false,
+      guest_count: 0,
+      confirmed_rsvps: 0,
+      rawDraft: d,
+    }));
+  }, [drafts]);
+
+  const cloudInvites = invitesRes?.data || [];
+  const invites = accessToken ? [...cloudInvites, ...localInvites] : localInvites;
   const videoOrders = videosRes?.data || [];
   const totalGuests = invites.reduce((acc, i) => acc + (i.guest_count || 0), 0);
   const confirmedGuests = invites.reduce((acc, i) => acc + (i.confirmed_rsvps || 0), 0);
   const publishedCount = invites.filter((i) => i.status === "published").length;
+
+  const getTrialDaysLeft = (inv: any) => {
+    if (!inv.trial_expires_at) return 3;
+    const ms = new Date(inv.trial_expires_at).getTime() - Date.now();
+    return Math.max(0, Math.ceil(ms / 86400000));
+  };
 
   const duplicateInvite = useMutation({
     mutationFn: (id: string) => apiRequest(`/invitations/${id}/duplicate`, { method: "POST" }),
@@ -94,8 +130,17 @@ export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initi
         <aside className="lg:col-span-3 space-y-2">
           <Card className="p-4 space-y-1">
             <div className="pb-3 mb-2 border-b border-gold/20">
-              <div className="font-serif text-xl font-semibold text-forest">{user?.full_name}</div>
-              <div className="text-xs text-charcoal/65 truncate">{user?.email}</div>
+              <div className="font-serif text-xl font-semibold text-forest">
+                {user?.full_name || "Guest Studio Session"}
+              </div>
+              <div className="text-xs text-charcoal/65 truncate">
+                {user?.email || "Auto-saving locally on this device"}
+              </div>
+              {!user && (
+                <Button size="sm" className="mt-2 w-full" onClick={() => setAuthOpen(true)}>
+                  Log In to Sync Permanently
+                </Button>
+              )}
             </div>
             {navItems.map((n) => {
               const Icon = n.icon;
@@ -116,6 +161,26 @@ export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initi
         </aside>
 
         <div className="lg:col-span-9 space-y-6">
+          {/* Guest-First Local Device Protection Banner */}
+          {!user && (
+            <div className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50/90 p-5 text-blue-950 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <CloudUpload className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-blue-950">
+                    Log in to protect your invitation
+                  </h2>
+                  <p className="text-xs text-blue-900/80">
+                    Your wedding invitation drafts are saved in this browser. Sign in with Google, Facebook, Email OTP, or Mobile Number to save permanently, publish live URLs, and manage RSVPs from any device.
+                  </p>
+                </div>
+              </div>
+              <Button size="sm" onClick={() => setAuthOpen(true)}>
+                Log In Now
+              </Button>
+            </div>
+          )}
+
           {tab === "overview" && (
             <>
               <div className="flex items-center justify-between">
@@ -156,20 +221,82 @@ export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initi
                         <img src={inv.template_thumbnail} alt={inv.title} className="h-32 w-24 shrink-0 rounded-xl object-cover border" />
                       )}
                       <div className="flex-1 space-y-2 min-w-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge variant={inv.status === "published" ? "forest" : "gold"}>{inv.status}</Badge>
-                          <span className="text-[11px] text-charcoal/60">{inv.guest_count} guests</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant={inv.status === "published" ? "forest" : "gold"}>
+                              {inv.is_local ? "Saved on device" : inv.is_trial ? "Free Trial" : inv.status}
+                            </Badge>
+                            {inv.is_trial && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                                <Clock className="h-2.5 w-2.5" /> {getTrialDaysLeft(inv)}d left · {inv.trial_views_used || 0}/{inv.trial_guest_limit || 20} views
+                              </span>
+                            )}
+                          </div>
+                          {!inv.is_local && (
+                            <span className="text-[11px] text-charcoal/60">{inv.guest_count} guests</span>
+                          )}
                         </div>
                         <h3 className="font-serif text-xl font-semibold text-forest truncate">{inv.title}</h3>
                         <p className="text-xs text-charcoal/70">{inv.bride_name} & {inv.groom_name}</p>
                         <div className="flex flex-wrap gap-1.5 pt-1">
-                          <Link to={`/builder/${inv.id}`}><Button size="sm"><Edit3 className="h-3 w-3" /> Edit</Button></Link>
-                          <Link to={`/dashboard/invitations/${inv.id}/guests`}><Button variant="outline" size="sm"><Users className="h-3 w-3" /> Guests</Button></Link>
-                          {inv.status === "published" && (
-                            <Button variant="ghost" size="sm" onClick={() => window.open(`/i/${inv.slug}`, "_blank")}><ExternalLink className="h-3 w-3" /></Button>
+                          <Link to={`/edit/${inv.id}${inv.template_slug ? `?template=${inv.template_slug}` : ""}`}>
+                            <Button size="sm"><Edit3 className="h-3 w-3" /> Edit</Button>
+                          </Link>
+                          {!inv.is_local && (
+                            <Link to={`/dashboard/invitations/${inv.id}/guests`}>
+                              <Button variant="outline" size="sm"><Users className="h-3 w-3" /> Guests</Button>
+                            </Link>
                           )}
-                          <Button variant="ghost" size="sm" onClick={() => duplicateInvite.mutate(inv.id)}><Copy className="h-3 w-3" /></Button>
-                          <Button variant="ghost" size="sm" onClick={() => archiveInvite.mutate(inv.id)}><Trash2 className="h-3 w-3 text-red-600" /></Button>
+                          {inv.status === "published" && (
+                            <>
+                              <Button variant="ghost" size="sm" onClick={() => window.open(`/i/${inv.slug}`, "_blank")} title="Open Live Link">
+                                <ExternalLink className="h-3 w-3" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Share Link"
+                                onClick={() => {
+                                  const url = `${window.location.origin}/i/${inv.slug}`;
+                                  navigator.clipboard?.writeText(url).catch(() => {});
+                                  pushToast(`Copied share link: /i/${inv.slug}`, "success");
+                                }}
+                              >
+                                <Share2 className="h-3 w-3" />
+                              </Button>
+                            </>
+                          )}
+                          {!inv.is_paid && (
+                            <Link to={`/edit/${inv.id}${inv.template_slug ? `?template=${inv.template_slug}` : ""}`}>
+                              <Button variant="secondary" size="sm">
+                                <Sparkles className="h-3 w-3" /> Upgrade
+                              </Button>
+                            </Link>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="Duplicate"
+                            onClick={() => {
+                              if (inv.is_local && inv.rawDraft) {
+                                const copyId = `local-${Date.now()}`;
+                                upsertDraft({ ...inv.rawDraft, id: copyId, title: `${inv.title} Copy` });
+                                pushToast("Local draft duplicated!", "success");
+                              } else {
+                                duplicateInvite.mutate(inv.id);
+                              }
+                            }}
+                          >
+                            <Copy className="h-3 w-3" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="Delete"
+                            onClick={() => setDeleteTargetId(inv.id)}
+                          >
+                            <Trash2 className="h-3 w-3 text-red-600" />
+                          </Button>
                         </div>
                       </div>
                     </Card>
@@ -253,9 +380,20 @@ export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initi
             <div className="grid gap-4 sm:grid-cols-3">
               {(wishlistRes?.data || []).map((t: any) => (
                 <Card key={t.id} className="p-3 space-y-2">
-                  <img src={t.thumbnail_url} alt={t.name} className="h-44 w-full rounded-lg object-cover" />
+                  <TemplateQuickViewTrigger slug={t.slug} name={t.name} className="block w-full">
+                    <img src={t.thumbnail_url} alt={t.name} className="h-44 w-full rounded-lg object-cover" />
+                  </TemplateQuickViewTrigger>
                   <div className="font-serif text-lg font-semibold text-forest">{t.name}</div>
-                  <Link to={`/templates/${t.slug}`}><Button size="sm" className="w-full">View Template</Button></Link>
+                  <div className="flex gap-2">
+                    <TemplatePreviewButton slug={t.slug} name={t.name} variant="outline" className="flex-1" />
+                    <TemplateQuickViewTrigger
+                      slug={t.slug}
+                      name={t.name}
+                      className="inline-flex flex-1 items-center justify-center whitespace-nowrap rounded-full bg-forest px-3 py-1.5 text-xs font-semibold text-ivory hover:bg-forest/90"
+                    >
+                      View Template
+                    </TemplateQuickViewTrigger>
+                  </div>
                 </Card>
               ))}
             </div>
@@ -365,6 +503,25 @@ export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initi
       </div>
 
       <ConfirmDialog
+        open={Boolean(deleteTargetId)}
+        title="Confirm Deletion"
+        message="Are you sure you want to delete this wedding invitation? This action cannot be undone."
+        confirmLabel="Confirm"
+        onCancel={() => setDeleteTargetId(null)}
+        onConfirm={() => {
+          if (deleteTargetId) {
+            if (deleteTargetId.startsWith("local-") || !accessToken) {
+              deleteDraft(deleteTargetId);
+              pushToast("Local draft deleted.", "info");
+            } else {
+              archiveInvite.mutate(deleteTargetId);
+            }
+          }
+          setDeleteTargetId(null);
+        }}
+      />
+
+      <ConfirmDialog
         open={deleteConfirmOpen}
         title="Delete Account Permanently?"
         message="This removes your personal profile and revokes all active sessions."
@@ -375,6 +532,13 @@ export const CustomerDashboardPage: React.FC<{ initialTab?: string }> = ({ initi
           clearSession();
           navigate("/");
         }}
+      />
+
+      <ContextualAuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        contextMode="login"
+        onAuthenticated={() => qc.invalidateQueries({ queryKey: ["my-invitations"] })}
       />
     </div>
   );

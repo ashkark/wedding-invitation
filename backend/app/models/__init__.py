@@ -1,7 +1,9 @@
 """SQLAlchemy ORM model registry for Alembic autogenerate and runtime queries."""
 
 from app.models.auth import (
+    AuthOTPCode,
     LoginSession,
+    OAuthIdentity,
     PasswordResetToken,
     Permission,
     RefreshToken,
@@ -26,6 +28,7 @@ from app.models.invitations import (
     InvitationCustomisation,
     InvitationEvent,
     InvitationFamilyDetail,
+    InvitationMember,
     InvitationMusic,
     InvitationPhoto,
     InvitationPublishHistory,
@@ -90,6 +93,8 @@ __all__ = [
     "RefreshToken",
     "LoginSession",
     "PasswordResetToken",
+    "OAuthIdentity",
+    "AuthOTPCode",
     "TemplateCategory",
     "Template",
     "TemplateAsset",
@@ -110,6 +115,7 @@ __all__ = [
     "InvitationCustomisation",
     "InvitationVersion",
     "InvitationPublishHistory",
+    "InvitationMember",
     "Guest",
     "GuestGroup",
     "GuestGroupMapping",

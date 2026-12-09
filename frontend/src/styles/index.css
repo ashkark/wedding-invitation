@@ -26,3 +26,28 @@
 .editorial-card:hover {
   @apply shadow-editorial border-gold/50;
 }
+
+/* Ambient particles in template previews (AmbientParticles.tsx) */
+@keyframes amb-fall {
+  from { transform: translate3d(0, -12vh, 0) rotate(0deg); }
+  to { transform: translate3d(var(--amb-drift, 0px), 112vh, 0) rotate(var(--amb-spin, 360deg)); }
+}
+@keyframes amb-rise {
+  from { transform: translate3d(0, 112vh, 0); }
+  to { transform: translate3d(var(--amb-drift, 0px), -16vh, 0); }
+}
+@keyframes amb-sway {
+  0%, 100% { transform: translateX(-10px) rotate(-8deg); }
+  50% { transform: translateX(10px) rotate(8deg); }
+}
+@keyframes amb-twinkle {
+  0%, 100% { opacity: 0.15; transform: scale(0.55) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1) rotate(45deg); }
+}
+.amb-fall, .amb-rise { animation-name: amb-fall; animation-timing-function: linear; animation-iteration-count: infinite; will-change: transform; }
+.amb-rise { animation-name: amb-rise; }
+.amb-sway { animation: amb-sway ease-in-out infinite; }
+.amb-twinkle { animation: amb-twinkle ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .amb-fall, .amb-rise, .amb-sway, .amb-twinkle { animation: none; display: none; }
+}

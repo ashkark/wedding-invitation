@@ -1,4 +1,4 @@
-"""Pydantic schemas for authentication, user profile, RBAC context, and DPDP export."""
+"""Pydantic schemas for authentication, user profile, OTP, OAuth, mobile login, and DPDP export."""
 
 from datetime import datetime
 import uuid
@@ -18,6 +18,37 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+
+
+class MobileRegisterRequest(BaseModel):
+    phone: str = Field(min_length=7, max_length=32)
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=8, max_length=128)
+    email: EmailStr | None = None
+    preferred_language: str = Field(default="en", max_length=10)
+
+
+class MobileLoginRequest(BaseModel):
+    phone: str = Field(min_length=7, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class OTPSendRequest(BaseModel):
+    identifier: str = Field(min_length=4, max_length=255)
+
+
+class OTPVerifyRequest(BaseModel):
+    identifier: str = Field(min_length=4, max_length=255)
+    code: str = Field(min_length=6, max_length=6)
+    full_name: str | None = None
+
+
+class GoogleOAuthRequest(BaseModel):
+    id_token: str = Field(min_length=10)
+
+
+class FacebookOAuthRequest(BaseModel):
+    access_token: str = Field(min_length=10)
 
 
 class RefreshRequest(BaseModel):

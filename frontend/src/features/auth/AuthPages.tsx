@@ -5,8 +5,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { apiRequest } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
+import { useLocalDraftStore } from "@/stores/localDraftStore";
 import { useUiStore } from "@/stores/uiStore";
 import { LANGUAGE_OPTIONS } from "@/utils/i18n";
+import { ContextualAuthModal } from "@/components/auth/ContextualAuthModal";
 import { Button, Card, Input, Select } from "@/components/ui/DesignSystem";
 
 const loginSchema = z.object({
@@ -27,8 +29,10 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { setSession } = useAuthStore();
+  const { syncAllToCloud } = useLocalDraftStore();
   const { pushToast } = useUiStore();
   const [err, setErr] = useState("");
+  const [instantAuthOpen, setInstantAuthOpen] = useState(false);
   const {
     register,
     handleSubmit,
@@ -44,6 +48,7 @@ export const LoginPage: React.FC = () => {
         body: JSON.stringify(values),
       });
       setSession(res.data.access_token, res.data.refresh_token, res.data.user);
+      await syncAllToCloud();
       pushToast(`Welcome back, ${res.data.user.full_name}`, "success");
       const next = params.get("next");
       if (next) return navigate(next);
@@ -70,10 +75,22 @@ export const LoginPage: React.FC = () => {
           </div>
           <Button type="submit" className="w-full" loading={isSubmitting}>Sign In</Button>
         </form>
+        <div className="space-y-2 border-t border-gold/20 pt-4 text-center">
+          <p className="text-[11px] uppercase tracking-wider text-charcoal/55">Or use fast free options</p>
+          <Button type="button" variant="outline" className="w-full" onClick={() => setInstantAuthOpen(true)}>
+            Google · Facebook · Email OTP · Mobile Number
+          </Button>
+        </div>
         <p className="text-center text-xs text-charcoal/70">
           New to Pranaya Studio? <Link to="/register" className="font-semibold text-forest hover:underline">Create an account</Link>
         </p>
       </Card>
+      <ContextualAuthModal
+        open={instantAuthOpen}
+        onClose={() => setInstantAuthOpen(false)}
+        contextMode="login"
+        onAuthenticated={(migratedId) => navigate(migratedId ? `/edit/${migratedId}` : "/dashboard")}
+      />
     </div>
   );
 };
@@ -81,6 +98,7 @@ export const LoginPage: React.FC = () => {
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
   const { setSession } = useAuthStore();
+  const { syncAllToCloud } = useLocalDraftStore();
   const { pushToast } = useUiStore();
   const [err, setErr] = useState("");
   const {
@@ -101,8 +119,9 @@ export const RegisterPage: React.FC = () => {
         body: JSON.stringify(values),
       });
       setSession(res.data.access_token, res.data.refresh_token, res.data.user);
-      pushToast("Account created! Choose a template to begin.", "success");
-      navigate("/templates");
+      const migratedId = await syncAllToCloud();
+      pushToast("Account created! Your studio workspace is ready.", "success");
+      navigate(migratedId ? `/edit/${migratedId}` : "/templates");
     } catch (e: any) {
       setErr(e.message || "Registration failed");
     }

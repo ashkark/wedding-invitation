@@ -71,8 +71,11 @@ def test_db(tmp_path: Path):
 
 
 @pytest.fixture()
-def client(test_db):
+def client(test_db, monkeypatch):
     _db, session_factory = test_db
+    import app.workers.tasks as worker_tasks
+
+    monkeypatch.setattr(worker_tasks, "SessionLocal", session_factory)
 
     def _override_get_db():
         db = session_factory()

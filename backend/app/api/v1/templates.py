@@ -1,18 +1,23 @@
 """Public Template Marketplace discovery, multi-facet filtering, sorting, suggestions, and wishlist."""
 
+import io
 import math
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+import qrcode
+
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import AuthContext, get_current_auth, get_optional_auth
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.exceptions import NotFoundError
 from app.models import (
     Template,
     TemplateCategory,
+    TemplateColourPalette,
     TemplatePricing,
     TemplateRegionalMapping,
     TemplateTag,
@@ -155,14 +160,148 @@ def list_template_categories(db: Session = Depends(get_db)):
     )
 
 
+def _apply_template_filters(
+    stmt,
+    *,
+    q: str | None = None,
+    category: str | None = None,
+    country: str | None = None,
+    state: str | None = None,
+    region: str | None = None,
+    religion: str | None = None,
+    community: str | None = None,
+    style: str | None = None,
+    color: str | None = None,
+    theme: str | None = None,
+    tradition_type: str | None = None,
+    luxury_tier: str | None = None,
+    wedding_type: str | None = None,
+    orientation: str | None = None,
+    is_premium: bool | None = None,
+    most_popular: bool | None = None,
+):
+    if q:
+        like = f"%{q.strip()}%"
+        tag_subq = select(TemplateTag.template_id).where(TemplateTag.value.ilike(like))
+        reg_subq = select(TemplateRegionalMapping.template_id).where(
+            or_(
+                TemplateRegionalMapping.religion.ilike(like),
+                TemplateRegionalMapping.community.ilike(like),
+                TemplateRegionalMapping.state.ilike(like),
+                TemplateRegionalMapping.region.ilike(like),
+            )
+        )
+        stmt = stmt.where(
+            or_(
+                Template.name.ilike(like),
+                Template.description.ilike(like),
+                Template.country.ilike(like),
+                Template.state.ilike(like),
+                Template.region.ilike(like),
+                Template.subcategory.ilike(like),
+                Template.id.in_(tag_subq),
+                Template.id.in_(reg_subq),
+            )
+        )
+
+    if category:
+        stmt = stmt.join(Template.category).where(TemplateCategory.slug == category)
+    if country:
+        stmt = stmt.where(func.lower(Template.country) == country.lower())
+    if state:
+        stmt = stmt.where(func.lower(Template.state) == state.lower())
+    if region:
+        stmt = stmt.where(func.lower(Template.region) == region.lower())
+    if tradition_type:
+        stmt = stmt.where(func.lower(Template.tradition_type) == tradition_type.lower())
+    if luxury_tier:
+        stmt = stmt.where(func.lower(Template.luxury_tier) == luxury_tier.lower())
+    if orientation:
+        stmt = stmt.where(func.lower(Template.orientation) == orientation.lower())
+    if is_premium is not None:
+        stmt = stmt.where(Template.is_premium.is_(is_premium))
+    if most_popular:
+        stmt = stmt.where(Template.popularity_score >= 88)
+
+    if religion:
+        stmt = stmt.where(
+            Template.id.in_(
+                select(TemplateRegionalMapping.template_id).where(
+                    func.lower(TemplateRegionalMapping.religion) == religion.lower()
+                )
+            )
+        )
+    if community:
+        stmt = stmt.where(
+            Template.id.in_(
+                select(TemplateRegionalMapping.template_id).where(
+                    func.lower(TemplateRegionalMapping.community) == community.lower()
+                )
+            )
+        )
+    for tag_type, val in (
+        ("style", style),
+        ("color", color),
+        ("element", theme),
+        ("wedding_type", wedding_type),
+    ):
+        if val:
+            stmt = stmt.where(
+                Template.id.in_(
+                    select(TemplateTag.template_id).where(
+                        TemplateTag.tag_type == tag_type,
+                        TemplateTag.value.ilike(f"%{val.strip()}%"),
+                    )
+                )
+            )
+    return stmt
+
+
 @router.get("/templates/filters", response_model=APIResponse[dict])
-def get_template_filter_facets(db: Session = Depends(get_db)):
-    """Return dynamic distinct filter values across active templates."""
+def get_template_filter_facets(
+    q: str | None = None,
+    category: str | None = None,
+    country: str | None = None,
+    state: str | None = None,
+    region: str | None = None,
+    religion: str | None = None,
+    style: str | None = None,
+    color: str | None = None,
+    theme: str | None = None,
+    tradition_type: str | None = None,
+    luxury_tier: str | None = None,
+    wedding_type: str | None = None,
+    orientation: str | None = None,
+    is_premium: bool | None = None,
+    db: Session = Depends(get_db),
+):
+    """Return dynamic cascading filter facets dependent on active filter selections."""
+
+    def _matching_ids(exclude: str | None = None):
+        base = select(Template.id).where(Template.is_active.is_(True), Template.deleted_at.is_(None))
+        return _apply_template_filters(
+            base,
+            q=q,
+            category=category,
+            country=None if exclude == "country" else country,
+            state=None if exclude == "state" else state,
+            region=None if exclude == "region" else region,
+            religion=None if exclude == "religion" else religion,
+            style=None if exclude == "style" else style,
+            color=None if exclude == "color" else color,
+            theme=None if exclude == "theme" else theme,
+            tradition_type=None if exclude == "tradition_type" else tradition_type,
+            luxury_tier=None if exclude == "luxury_tier" else luxury_tier,
+            wedding_type=None if exclude == "wedding_type" else wedding_type,
+            orientation=None if exclude == "orientation" else orientation,
+            is_premium=is_premium,
+        )
+
     countries = sorted(
         {
             r
             for r in db.scalars(
-                select(Template.country).where(Template.is_active.is_(True), Template.deleted_at.is_(None))
+                select(Template.country).where(Template.id.in_(_matching_ids("country")))
             ).all()
             if r
         }
@@ -171,7 +310,7 @@ def get_template_filter_facets(db: Session = Depends(get_db)):
         {
             r
             for r in db.scalars(
-                select(Template.state).where(Template.is_active.is_(True), Template.deleted_at.is_(None))
+                select(Template.state).where(Template.id.in_(_matching_ids("state")))
             ).all()
             if r
         }
@@ -180,7 +319,7 @@ def get_template_filter_facets(db: Session = Depends(get_db)):
         {
             r
             for r in db.scalars(
-                select(Template.region).where(Template.is_active.is_(True), Template.deleted_at.is_(None))
+                select(Template.region).where(Template.id.in_(_matching_ids("region")))
             ).all()
             if r
         }
@@ -188,22 +327,112 @@ def get_template_filter_facets(db: Session = Depends(get_db)):
     religions = sorted(
         {
             r
-            for r in db.scalars(select(TemplateRegionalMapping.religion)).all()
+            for r in db.scalars(
+                select(TemplateRegionalMapping.religion).where(
+                    TemplateRegionalMapping.template_id.in_(_matching_ids("religion"))
+                )
+            ).all()
             if r
         }
     )
-    communities = sorted(
+
+    styles = sorted(
         {
-            r
-            for r in db.scalars(select(TemplateRegionalMapping.community)).all()
-            if r
+            v
+            for v in db.scalars(
+                select(TemplateTag.value).where(
+                    TemplateTag.tag_type == "style",
+                    TemplateTag.template_id.in_(_matching_ids("style")),
+                )
+            ).all()
+            if v
         }
     )
-    tag_rows = db.scalars(select(TemplateTag)).all()
-    styles = sorted({t.value for t in tag_rows if t.tag_type == "style"})
-    colors = sorted({t.value for t in tag_rows if t.tag_type == "color"})
-    themes = sorted({t.value for t in tag_rows if t.tag_type == "element"})
-    wedding_types = sorted({t.value for t in tag_rows if t.tag_type == "wedding_type"})
+    themes = sorted(
+        {
+            v
+            for v in db.scalars(
+                select(TemplateTag.value).where(
+                    TemplateTag.tag_type == "element",
+                    TemplateTag.template_id.in_(_matching_ids("theme")),
+                )
+            ).all()
+            if v
+        }
+    )
+    wedding_types = sorted(
+        {
+            v
+            for v in db.scalars(
+                select(TemplateTag.value).where(
+                    TemplateTag.tag_type == "wedding_type",
+                    TemplateTag.template_id.in_(_matching_ids("wedding_type")),
+                )
+            ).all()
+            if v
+        }
+    )
+
+    color_rows = db.execute(
+        select(
+            TemplateTag.value,
+            TemplateColourPalette.primary_hex,
+            TemplateColourPalette.accent_hex,
+        )
+        .join(
+            TemplateColourPalette,
+            (TemplateColourPalette.template_id == TemplateTag.template_id)
+            & (TemplateColourPalette.is_default.is_(True)),
+        )
+        .where(
+            TemplateTag.tag_type == "color",
+            TemplateTag.template_id.in_(_matching_ids("color")),
+        )
+    ).all()
+    color_map: dict[str, dict[str, str]] = {}
+    for cname, phex, ahex in color_rows:
+        if cname and cname not in color_map:
+            color_map[cname] = {
+                "name": cname,
+                "primary_hex": phex or "#173F35",
+                "accent_hex": ahex or "#C6A66B",
+            }
+    colors_with_hex = [color_map[k] for k in sorted(color_map.keys())]
+    colors = list(sorted(color_map.keys()))
+
+    tradition_types = sorted(
+        {
+            v
+            for v in db.scalars(
+                select(Template.tradition_type).where(
+                    Template.id.in_(_matching_ids("tradition_type"))
+                )
+            ).all()
+            if v
+        }
+    )
+    luxury_tiers = sorted(
+        {
+            v
+            for v in db.scalars(
+                select(Template.luxury_tier).where(
+                    Template.id.in_(_matching_ids("luxury_tier"))
+                )
+            ).all()
+            if v
+        }
+    )
+    orientations = sorted(
+        {
+            v
+            for v in db.scalars(
+                select(Template.orientation).where(
+                    Template.id.in_(_matching_ids("orientation"))
+                )
+            ).all()
+            if v
+        }
+    )
 
     return APIResponse(
         data={
@@ -211,14 +440,14 @@ def get_template_filter_facets(db: Session = Depends(get_db)):
             "states": states,
             "regions": regions,
             "religions": religions,
-            "communities": communities,
             "styles": styles,
             "colors": colors,
+            "colors_with_hex": colors_with_hex,
             "themes": themes,
             "wedding_types": wedding_types,
-            "tradition_types": ["traditional", "modern", "fusion"],
-            "luxury_tiers": ["budget", "standard", "luxury", "royal"],
-            "orientations": ["portrait", "square", "responsive"],
+            "tradition_types": tradition_types or ["traditional", "modern", "fusion"],
+            "luxury_tiers": luxury_tiers or ["budget", "standard", "luxury", "royal"],
+            "orientations": orientations or ["portrait", "square", "responsive"],
         }
     )
 
@@ -299,82 +528,25 @@ def search_templates(
     auth: AuthContext | None = Depends(get_optional_auth),
     db: Session = Depends(get_db),
 ):
-    stmt = _base_template_query()
-
-    if q:
-        like = f"%{q.strip()}%"
-        tag_subq = select(TemplateTag.template_id).where(TemplateTag.value.ilike(like))
-        reg_subq = select(TemplateRegionalMapping.template_id).where(
-            or_(
-                TemplateRegionalMapping.religion.ilike(like),
-                TemplateRegionalMapping.community.ilike(like),
-                TemplateRegionalMapping.state.ilike(like),
-                TemplateRegionalMapping.region.ilike(like),
-            )
-        )
-        stmt = stmt.where(
-            or_(
-                Template.name.ilike(like),
-                Template.description.ilike(like),
-                Template.country.ilike(like),
-                Template.state.ilike(like),
-                Template.region.ilike(like),
-                Template.subcategory.ilike(like),
-                Template.id.in_(tag_subq),
-                Template.id.in_(reg_subq),
-            )
-        )
-
-    if category:
-        stmt = stmt.join(Template.category).where(TemplateCategory.slug == category)
-    if country:
-        stmt = stmt.where(func.lower(Template.country) == country.lower())
-    if state:
-        stmt = stmt.where(func.lower(Template.state) == state.lower())
-    if region:
-        stmt = stmt.where(func.lower(Template.region) == region.lower())
-    if tradition_type:
-        stmt = stmt.where(func.lower(Template.tradition_type) == tradition_type.lower())
-    if luxury_tier:
-        stmt = stmt.where(func.lower(Template.luxury_tier) == luxury_tier.lower())
-    if orientation:
-        stmt = stmt.where(func.lower(Template.orientation) == orientation.lower())
-    if is_premium is not None:
-        stmt = stmt.where(Template.is_premium.is_(is_premium))
-    if most_popular:
-        stmt = stmt.where(Template.popularity_score >= 88)
-
-    if religion:
-        stmt = stmt.where(
-            Template.id.in_(
-                select(TemplateRegionalMapping.template_id).where(
-                    func.lower(TemplateRegionalMapping.religion) == religion.lower()
-                )
-            )
-        )
-    if community:
-        stmt = stmt.where(
-            Template.id.in_(
-                select(TemplateRegionalMapping.template_id).where(
-                    func.lower(TemplateRegionalMapping.community) == community.lower()
-                )
-            )
-        )
-    for tag_type, val in (
-        ("style", style),
-        ("color", color),
-        ("element", theme),
-        ("wedding_type", wedding_type),
-    ):
-        if val:
-            stmt = stmt.where(
-                Template.id.in_(
-                    select(TemplateTag.template_id).where(
-                        TemplateTag.tag_type == tag_type,
-                        TemplateTag.value.ilike(f"%{val.strip()}%"),
-                    )
-                )
-            )
+    stmt = _apply_template_filters(
+        _base_template_query(),
+        q=q,
+        category=category,
+        country=country,
+        state=state,
+        region=region,
+        religion=religion,
+        community=community,
+        style=style,
+        color=color,
+        theme=theme,
+        tradition_type=tradition_type,
+        luxury_tier=luxury_tier,
+        wedding_type=wedding_type,
+        orientation=orientation,
+        is_premium=is_premium,
+        most_popular=most_popular,
+    )
 
     # Sorting
     if sort == "newest" or newly_added:
@@ -418,6 +590,18 @@ def search_templates(
             "total_pages": max(1, math.ceil(total / page_size)),
         },
     )
+
+
+@router.get("/templates/{slug}/demo-qr")
+def get_template_demo_qr(slug: str, db: Session = Depends(get_db)):
+    """PNG QR code that opens the template's live demo on a phone."""
+    if not db.scalar(select(Template.id).where(Template.slug == slug, Template.is_active.is_(True))):
+        raise NotFoundError("Template not found.")
+    demo_url = f"{get_settings().FRONTEND_URL.rstrip('/')}/templates/{slug}/demo"
+    img = qrcode.make(demo_url, box_size=8, border=2)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/templates/{slug}", response_model=APIResponse[TemplateDetailOut])

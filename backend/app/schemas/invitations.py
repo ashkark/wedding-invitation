@@ -56,6 +56,8 @@ class MusicPayload(BaseModel):
     is_enabled: bool = True
     volume_percent: int = Field(default=65, ge=0, le=100)
     autoplay_after_interaction: bool = True
+    music_start_sec: int = Field(default=0, ge=0)
+    music_end_sec: int | None = None
 
 
 class SectionPayload(BaseModel):
@@ -136,3 +138,29 @@ class PhotoReorderRequest(BaseModel):
 
 class ExportRequest(BaseModel):
     format: str = "pdf"  # pdf | mp4
+
+
+class ImportLocalDraftRequest(BaseModel):
+    template_slug_or_id: str
+    title: str = Field(min_length=1, max_length=200)
+    wedding_category: str = "indian_traditional"
+    religion_style: str = "hindu"
+    invitation_language: str = "en"
+    website_timezone: str = "Asia/Kolkata"
+    time_format: str = "12h"
+    wedding_date: date | None = None
+    couple_details: CoupleDetailPayload | None = None
+    family_details: FamilyDetailPayload | None = None
+    events: list[EventPayload] = []
+    music: MusicPayload | None = None
+    customisations: CustomisationPayload | None = None
+    sections: list[SectionPayload] = []
+
+
+class PublishInvitationRequest(BaseModel):
+    start_trial: bool = False
+
+
+class MemberInviteRequest(BaseModel):
+    email: str = Field(min_length=4, max_length=255)
+    role: str = "editor"

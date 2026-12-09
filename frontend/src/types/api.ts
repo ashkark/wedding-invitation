@@ -99,6 +99,13 @@ export interface InvitationData {
   time_format: string;
   wedding_date: string | null;
   is_paid: boolean;
+  is_trial?: boolean;
+  trial_started_at?: string | null;
+  trial_expires_at?: string | null;
+  trial_guest_limit?: number;
+  trial_views_used?: number;
+  trial_expired?: boolean;
+  co_edit_token?: string | null;
   guest_limit: number;
   published_at: string | null;
   view_count: number;
@@ -148,6 +155,8 @@ export interface InvitationData {
     is_enabled: boolean;
     volume_percent: number;
     autoplay_after_interaction: boolean;
+    music_start_sec?: number;
+    music_end_sec?: number | null;
     audio_url: string | null;
   };
   sections: {
@@ -176,7 +185,8 @@ export interface InvitationData {
     gift_upi_id: string | null;
     gift_qr_url: string | null;
     gift_bank_details: Record<string, any>;
-    rsvp_custom_questions: { key: string; label: string }[];
+    rsvp_custom_questions: { key: string; label: string; answer_type?: "yes_no" | "text" }[];
+    custom_styles?: Record<string, any>;
   };
   personalized_guest?: {
     guest_id: string;

@@ -1,6 +1,9 @@
 """Complete curated 105-template wedding catalog covering Section 7 & Section 8 collections."""
 
+import re
 from typing import Any
+
+from app.seed.sample_details import date_label, sample_details
 
 # Category definitions grouped under Section 7 (A, B, C, D)
 TEMPLATE_CATEGORY_SEEDS: list[dict[str, Any]] = [
@@ -58,6 +61,12 @@ TEMPLATE_CATEGORY_SEEDS: list[dict[str, Any]] = [
     {"slug": "elegant-typography", "name": "Elegant Typography", "group_type": "design_style", "display_order": 48},
 ]
 
+# Bump when generated artwork changes so the seeder re-renders already-seeded templates.
+ARTWORK_VERSION = 4  # 4: culture-matched sample couple & date shared with the live demo
+
+# Templates rendered with the flagship presentation (script names, envelope opening, scroll reveals).
+FLAGSHIP_CODES = {"INT-001"}
+
 DEFAULT_SECTIONS = [
     "hero", "couple", "family", "countdown", "story", "events", "gallery", "maps", "rsvp", "wishes", "gift", "music"
 ]
@@ -96,12 +105,7 @@ def _tpl(
     sample_couple: str = "Ananya & Karthik",
     desc: str | None = None,
 ) -> dict[str, Any]:
-    slug = (
-        name.lower()
-        .replace("&", "and")
-        .replace("'", "")
-        .replace(" ", "-")
-    )
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower().replace("&", "and").replace("'", "")).strip("-")
     return {
         "code": code,
         "slug": slug,
@@ -142,6 +146,7 @@ def _tpl(
             "body_font": body_font,
             "animation_preset": "royal_reveal" if luxury_tier in ("luxury", "royal") else "subtle",
             "gallery_layout": "masonry",
+            "artwork_version": ARTWORK_VERSION,
         },
         "sample_couple": sample_couple,
     }
@@ -297,5 +302,149 @@ def build_105_templates() -> list[dict[str, Any]]:
                 luxury_tier="royal" if style == "Royal" else ("budget" if not is_prem else "luxury"),
             )
         )
+
+    # --- 106-208: 103 PRANAYA INTERNATIONAL COLLECTIONS & COLOR PALETTES ---
+    # Each template uses original Pranaya Studio SVG artwork & supports template-conditional sections.
+    international_collection = [
+        ("INT-001", "Magnolia Vow - Green", "jasmine_botanical", "CDG-001", "floral", "International", None, "Global", "Secular", "Floral", "Green", "magnolia_arch", "#1E4635", "#C6A66B", False, True, 99),
+        ("INT-002", "Magnolia Vow - White", "jasmine_botanical", "CDG-002", "minimal", "International", None, "Global", "Secular", "Minimalist", "White", "magnolia_arch", "#3B4A38", "#B7A370", False, False, 95),
+        ("INT-003", "Magnolia Vow - Red", "jasmine_botanical", "CDG-003", "floral", "International", None, "Global", "Secular", "Floral", "Red", "magnolia_arch", "#7B1E26", "#C9A148", False, True, 92),
+        ("INT-004", "Ivory Seal - Dark Red", "minimalism_envelope", "CDG-004", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Red", "scandi_minimal", "#6B1923", "#D2B271", True, True, 98),
+        ("INT-005", "Ivory Seal - Dark Blue", "minimalism_envelope", "CDG-005", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Blue", "scandi_minimal", "#1A2E4C", "#C6A66B", True, False, 93),
+        ("INT-006", "Ivory Seal - Brown", "minimalism_envelope", "CDG-006", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Brown", "scandi_minimal", "#5B4334", "#C8A677", True, False, 90),
+        ("INT-007", "Ivory Seal - Dark Brown", "minimalism_envelope", "CDG-007", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Brown", "scandi_minimal", "#3D2B21", "#C6A66B", True, False, 88),
+        ("INT-008", "Ivory Seal - Purple", "minimalism_envelope", "CDG-008", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Purple", "scandi_minimal", "#533E68", "#C8A986", True, False, 87),
+        ("INT-009", "Ivory Seal - Red", "minimalism_envelope", "CDG-009", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Red", "scandi_minimal", "#8E1D24", "#D0A650", True, False, 89),
+        ("INT-010", "Ivory Seal - Green", "minimalism_envelope", "CDG-010", "minimalist-contemporary", "International", None, "Global", "Secular", "Minimalist", "Green", "scandi_minimal", "#173F35", "#C6A66B", True, False, 91),
+        ("INT-011", "Haveli - Gold", "indian_palace_mahal", "CDG-011", "royal", "India", "Rajasthan", "North India", "Hindu", "Gold", "Gold", "palace_arch", "#5E3E16", "#D2A748", False, True, 96),
+        ("INT-012", "Haveli - Pink", "indian_palace_mahal", "CDG-012", "royal", "India", "Rajasthan", "North India", "Hindu", "Floral", "Pink", "palace_arch", "#8F3C52", "#D0A658", False, True, 95),
+        ("INT-013", "Vedi - Dark Red", "south_indian_mandap", "CDG-013", "traditional-indian", "India", None, "Pan-India", "Hindu", "Traditional", "Red", "temple_arch", "#6F1921", "#D4AC45", False, True, 94),
+        ("INT-014", "Vedi - Yellow", "south_indian_mandap", "CDG-014", "traditional-indian", "India", None, "Pan-India", "Hindu", "Traditional", "Gold", "temple_arch", "#7A5216", "#E0A422", False, False, 91),
+        ("INT-015", "Vedi - Brown", "south_indian_mandap", "CDG-015", "traditional-indian", "India", None, "Pan-India", "Hindu", "Traditional", "Brown", "temple_arch", "#5B3B28", "#C6A66B", False, False, 88),
+        ("INT-016", "Regalia - Red", "royal_european", "CDG-016", "luxury", "International", None, "Europe", "Secular", "Royal European", "Red", "palace_arch", "#7B1620", "#D0A64C", False, False, 91),
+        ("INT-017", "Regalia - Blue", "royal_european", "CDG-017", "luxury", "International", None, "Europe", "Secular", "Royal European", "Blue", "palace_arch", "#1A355E", "#C8A66B", False, False, 89),
+        ("INT-018", "Regalia - Green", "royal_european", "CDG-018", "luxury", "International", None, "Europe", "Secular", "Royal European", "Green", "palace_arch", "#173F35", "#C6A66B", False, False, 90),
+        ("INT-019", "Regalia Grand - Purple", "royal_european", "CDG-019", "royal", "International", None, "Europe", "Secular", "Royal European", "Purple", "palace_arch", "#4E2A5E", "#D0A658", False, False, 86),
+        ("INT-020", "Regalia Grand - Green", "royal_european", "CDG-020", "royal", "International", None, "Europe", "Secular", "Royal European", "Green", "palace_arch", "#19473A", "#C8A66B", False, False, 87),
+        ("INT-021", "Regalia Grand - Red", "royal_european", "CDG-021", "royal", "International", None, "Europe", "Secular", "Royal European", "Red", "palace_arch", "#821822", "#D2A748", False, False, 88),
+        ("INT-022", "Heirloom Lace - White", "applique_lace", "CDG-022", "vintage", "International", None, "Europe", "Christian", "Floral", "White", "lace_filigree", "#4B504C", "#C6A66B", False, False, 90),
+        ("INT-023", "Satin Bow - Dark Red", "silk_ribbon", "CDG-023", "floral", "International", None, "Europe", "Secular", "Floral", "Red", "silk_ribbon", "#6C1821", "#C6A66B", False, False, 90),
+        ("INT-024", "Satin Bow - Green", "silk_ribbon", "CDG-024", "floral", "International", None, "Europe", "Secular", "Floral", "Green", "silk_ribbon", "#1E4C3E", "#C6A66B", False, False, 89),
+        ("INT-025", "Satin Bow - Pink", "silk_ribbon", "CDG-025", "floral", "International", None, "Europe", "Secular", "Floral", "Pink", "silk_ribbon", "#8E4B5A", "#D2B28A", False, False, 88),
+        ("INT-026", "Linen Bloom - Brown", "minimalism_envelope", "CDG-026", "minimal", "International", None, "Global", "Secular", "Minimalist", "Brown", "botanical_wreath", "#5B4334", "#C8A677", True, False, 87),
+        ("INT-027", "Laurel Grace - Green", "glass_garden", "CDG-027", "botanical", "International", None, "Global", "Secular", "Garden", "Green", "botanical_wreath", "#234F3E", "#A8B5A0", False, False, 89),
+        ("INT-028", "Kamal Pond II - Green", "lotus_pond", "CDG-028", "floral", "International", None, "Asia", "Buddhist", "Floral", "Green", "lotus_cusp", "#1D4E42", "#D8B9B4", False, False, 90),
+        ("INT-029", "Kamal Pond III - Green", "lotus_pond", "CDG-029", "floral", "International", None, "Asia", "Buddhist", "Garden", "Green", "lotus_cusp", "#294B38", "#C6A66B", False, False, 88),
+        ("INT-030", "Kamal Pond - Pink", "lotus_pond", "CDG-030", "floral", "International", None, "Asia", "Buddhist", "Floral", "Pink", "lotus_cusp", "#8A4156", "#D2A768", False, False, 87),
+        ("INT-031", "Meadow Morning - Green", "glass_garden", "CDG-031", "english-garden", "International", None, "Europe", "Secular", "Garden", "Green", "botanical_wreath", "#21513F", "#B5C3A8", False, False, 89),
+        ("INT-032", "Meadow Morning - Blue", "glass_garden", "CDG-032", "english-garden", "International", None, "Europe", "Secular", "Garden", "Blue", "botanical_wreath", "#234970", "#A8C0D6", False, False, 87),
+        ("INT-033", "Meadow Morning - Red", "glass_garden", "CDG-033", "english-garden", "International", None, "Europe", "Secular", "Garden", "Red", "botanical_wreath", "#86252F", "#D8B9B4", False, False, 86),
+        ("INT-034", "Conservatory - Green", "glass_garden", "CDG-034", "english-garden", "International", None, "Europe", "Secular", "Garden", "Green", "magnolia_arch", "#1D493B", "#C6A66B", False, False, 88),
+        ("INT-035", "Conservatory - Pink", "glass_garden", "CDG-035", "english-garden", "International", None, "Europe", "Secular", "Garden", "Pink", "magnolia_arch", "#824554", "#D8B9B4", False, False, 87),
+        ("INT-036", "Conservatory - Light Green", "glass_garden", "CDG-036", "english-garden", "International", None, "Europe", "Secular", "Garden", "Green", "magnolia_arch", "#3B6251", "#C6A66B", False, False, 85),
+        ("INT-037", "Conservatory - Blue", "glass_garden", "CDG-037", "english-garden", "International", None, "Europe", "Secular", "Garden", "Blue", "magnolia_arch", "#254E70", "#C6A66B", False, False, 85),
+        ("INT-038", "Gilded Salon - Gold", "royal_european", "CDG-038", "european-classic", "Austria", None, "Europe", "Secular", "Royal European", "Gold", "palace_arch", "#5E4317", "#D4AF37", False, True, 92),
+        ("INT-039", "Gilded Salon - Blue", "royal_european", "CDG-039", "european-classic", "Austria", None, "Europe", "Secular", "Royal European", "Blue", "palace_arch", "#1B3B66", "#C8A458", False, False, 88),
+        ("INT-040", "Gilded Salon II - Dark Red", "royal_european", "CDG-040", "european-classic", "Austria", None, "Europe", "Secular", "Royal European", "Red", "palace_arch", "#6A1621", "#C8A458", False, False, 89),
+        ("INT-041", "Gilded Salon II - Dark Blue", "royal_european", "CDG-041", "european-classic", "Austria", None, "Europe", "Secular", "Royal European", "Blue", "palace_arch", "#162A4A", "#C8A458", False, False, 88),
+        ("INT-042", "Gilded Salon II - Dark Green", "royal_european", "CDG-042", "european-classic", "Austria", None, "Europe", "Secular", "Royal European", "Green", "palace_arch", "#14382E", "#C8A458", False, False, 87),
+        ("INT-043", "Carrara - Light Green", "pranaya_deco_frame", "CDG-043", "marble", "International", None, "Global", "Secular", "Green", "Green", "art_deco_geo", "#2B5446", "#C6A66B", False, False, 89),
+        ("INT-044", "Carrara - Yellow", "pranaya_deco_frame", "CDG-044", "marble", "International", None, "Global", "Secular", "Gold", "Gold", "art_deco_geo", "#60481B", "#D6AF49", False, False, 87),
+        ("INT-045", "Calla Grace - White", "silk_ribbon", "CDG-045", "floral", "International", None, "Europe", "Secular", "Floral", "White", "silk_ribbon", "#2D423A", "#B9A978", False, False, 88),
+        ("INT-046", "Chandelier Bloom - Blue", "royal_european", "CDG-046", "european-classic", "International", None, "Europe", "Secular", "Royal European", "Blue", "magnolia_arch", "#204A73", "#C6A66B", False, False, 87),
+        ("INT-047", "Chandelier Bloom - Red", "royal_european", "CDG-047", "european-classic", "International", None, "Europe", "Secular", "Royal European", "Red", "magnolia_arch", "#7B1D26", "#C6A66B", False, False, 86),
+        ("INT-048", "Chandelier Bloom - Green", "royal_european", "CDG-048", "european-classic", "International", None, "Europe", "Secular", "Royal European", "Green", "magnolia_arch", "#1A4539", "#C6A66B", False, False, 86),
+        ("INT-049", "Tuscan Villa - Brown", "royal_european", "CDG-049", "italian-luxury", "Italy", None, "Europe", "Secular", "Royal European", "Brown", "botanical_wreath", "#563D2E", "#C6A66B", False, False, 88),
+        ("INT-050", "Aegean Terrace - Blue", "pranaya_arch_lattice", "CDG-050", "destination-wedding", "Greece", None, "Europe", "Secular", "Blue", "Blue", "qasr_arabesque", "#17487C", "#C6A66B", False, False, 90),
+        ("INT-051", "Azure Coast - Blue", "glass_garden", "CDG-051", "destination-wedding", "France", None, "Europe", "Secular", "Blue", "Blue", "botanical_wreath", "#1D4C77", "#C6A66B", False, False, 87),
+        ("INT-052", "Manor Estate - Green", "royal_european", "CDG-052", "french-romance", "France", None, "Europe", "Secular", "Royal European", "Green", "palace_arch", "#1A463B", "#C6A66B", False, False, 88),
+        ("INT-053", "Manor Estate - Blue", "royal_european", "CDG-053", "french-romance", "France", None, "Europe", "Secular", "Royal European", "Blue", "palace_arch", "#1D3B63", "#C6A66B", False, False, 87),
+        ("INT-054", "Noor Palace - Blue", "pranaya_arch_lattice", "CDG-054", "muslim", "UAE", None, "Middle East", "Muslim", "Arabic", "Blue", "qasr_arabesque", "#183B66", "#D2A748", False, False, 91),
+        ("INT-055", "Noor Palace - Pink", "pranaya_arch_lattice", "CDG-055", "muslim", "UAE", None, "Middle East", "Muslim", "Arabic", "Pink", "qasr_arabesque", "#833F51", "#D0A658", False, False, 89),
+        ("INT-056", "Noor Palace - Gold", "pranaya_arch_lattice", "CDG-056", "muslim", "UAE", None, "Middle East", "Muslim", "Arabic", "Gold", "qasr_arabesque", "#5A4016", "#D6AF49", False, False, 90),
+        ("INT-057", "Noor Palace - Green", "pranaya_arch_lattice", "CDG-057", "muslim", "UAE", None, "Middle East", "Muslim", "Arabic", "Green", "qasr_arabesque", "#143D32", "#C9A555", False, False, 88),
+        ("INT-058", "Majlis - Gold", "pranaya_arch_lattice", "CDG-058", "muslim", "UAE", None, "Middle East", "Muslim", "Arabic", "Gold", "islamic_arabesque", "#4B3516", "#D4AC45", False, False, 90),
+        ("INT-059", "Wildwood Boho - Brown", "pranaya_pampas_arch", "CDG-059", "bohemian", "United States", None, "North America", "Secular", "Boho", "Brown", "botanical_wreath", "#684432", "#C99A77", False, False, 87),
+        ("INT-060", "Wildwood Boho - Green", "pranaya_pampas_arch", "CDG-060", "bohemian", "United States", None, "North America", "Secular", "Boho", "Green", "botanical_wreath", "#284E3C", "#C6A66B", False, False, 88),
+        ("INT-061", "Wildwood Boho - Pink", "pranaya_pampas_arch", "CDG-061", "bohemian", "United States", None, "North America", "Secular", "Boho", "Pink", "botanical_wreath", "#864652", "#D8B9B4", False, False, 87),
+        ("INT-062", "Sakura Breeze - Pink", "silk_ribbon", "CDG-062", "floral", "Japan", None, "Asia", "Secular", "Floral", "Pink", "botanical_wreath", "#7B3D52", "#E2B4BC", False, False, 89),
+        ("INT-063", "Prairie Bloom - Pink", "glass_garden", "CDG-063", "floral", "International", None, "Global", "Secular", "Floral", "Pink", "botanical_wreath", "#7E3F54", "#D8B9B4", False, False, 86),
+        ("INT-064", "Golden Sunbloom - Yellow", "kerala_pookalam", "CDG-064", "floral", "International", None, "Global", "Secular", "Floral", "Gold", "sunflower_wreath", "#594114", "#E2A622", False, False, 88),
+        ("INT-065", "Toile Heritage - Blue", "porcelain_toile", "CDG-065", "vintage", "International", None, "Asia", "Secular", "Blue", "Blue", "porcelain_toile", "#1B4470", "#8DA8C6", False, False, 88),
+        ("INT-066", "Toile Heritage - Red", "porcelain_toile", "CDG-066", "vintage", "International", None, "Asia", "Secular", "Red", "Red", "porcelain_toile", "#7E1B24", "#C89D72", False, False, 87),
+        ("INT-067", "Toile Heritage II - Green", "porcelain_toile", "CDG-067", "vintage", "International", None, "Asia", "Secular", "Floral", "Green", "porcelain_toile", "#1B4D3E", "#A8B5A0", False, False, 85),
+        ("INT-068", "Twin Joy - Red", "pranaya_cloud_scroll", "CDG-068", "illustration", "International", None, "Asia", "Secular", "Traditional", "Red", "double_happiness_seal", "#8C171E", "#D6AA44", False, False, 92),
+        ("INT-069", "Twin Joy - Green", "pranaya_cloud_scroll", "CDG-069", "illustration", "International", None, "Asia", "Secular", "Traditional", "Green", "double_happiness_seal", "#164638", "#D0A64C", False, False, 90),
+        ("INT-070", "Twin Joy II - Red", "pranaya_cloud_scroll", "CDG-070", "illustration", "International", None, "Asia", "Secular", "Traditional", "Red", "double_happiness_seal", "#7D161E", "#D8AF4B", False, False, 89),
+        ("INT-071", "Crane Harmony - Red", "pranaya_cloud_scroll", "CDG-071", "illustration", "International", None, "Asia", "Secular", "Traditional", "Red", "dragon_phoenix_crest", "#821822", "#D2A748", False, False, 88),
+        ("INT-072", "Imperial Union - Red", "pranaya_cloud_scroll", "CDG-072", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Red", "dragon_phoenix_crest", "#86161F", "#D6AD46", False, False, 91),
+        ("INT-073", "Imperial Union - Blue", "pranaya_cloud_scroll", "CDG-073", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Blue", "dragon_phoenix_crest", "#193961", "#CFA64D", False, False, 89),
+        ("INT-074", "Imperial Union - Green", "pranaya_cloud_scroll", "CDG-074", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Green", "dragon_phoenix_crest", "#174236", "#CFA64D", False, False, 88),
+        ("INT-075", "Twin Dragon Crest - Green", "pranaya_cloud_scroll", "CDG-075", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Green", "dragon_phoenix_crest", "#153D32", "#D2A748", False, False, 87),
+        ("INT-076", "Sweet Doodle - Red", "pranaya_heart_doodles", "CDG-076", "illustration", "International", None, "Asia", "Secular", "Red", "Red", "double_happiness_seal", "#912329", "#DFB14B", False, False, 86),
+        ("INT-077", "Mesa Bloom - Brown", "pranaya_pampas_arch", "CDG-077", "bohemian", "United States", None, "North America", "Secular", "Boho", "Brown", "botanical_wreath", "#6C4330", "#C89570", False, False, 85),
+        ("INT-078", "Acacia Sunset - Orange", "pranaya_pampas_arch", "CDG-078", "destination-wedding", "Kenya", None, "Africa", "Secular", "Boho", "Gold", "sunflower_wreath", "#8D3E1C", "#D69E36", False, False, 86),
+        ("INT-079", "Pressed Petals II - Green", "pranaya_pampas_arch", "CDG-079", "minimal", "International", None, "Global", "Secular", "Garden", "Green", "botanical_wreath", "#234F3E", "#A8B5A0", False, False, 88),
+        ("INT-080", "Pressed Petals II - Blue", "pranaya_pampas_arch", "CDG-080", "minimal", "International", None, "Global", "Secular", "Blue", "Blue", "botanical_wreath", "#1D4266", "#95AFC4", False, False, 86),
+        ("INT-081", "Pressed Petals - Orange", "pranaya_pampas_arch", "CDG-081", "bohemian", "International", None, "Global", "Secular", "Floral", "Gold", "sunflower_wreath", "#9A4A24", "#D89A3C", False, False, 85),
+        ("INT-082", "Mountain Weave - Red", "kerala_mural", "CDG-082", "handcrafted", "International", None, "Asia", "Secular", "Traditional", "Red", "heritage_brocade", "#7F1822", "#D4AC45", False, False, 89),
+        ("INT-083", "Brocade Blossom - Red", "kerala_mural", "CDG-083", "luxury", "International", None, "Asia", "Secular", "Red", "Red", "heritage_brocade", "#821822", "#D2A748", False, False, 88),
+        ("INT-084", "Oil Canvas - Yellow", "kerala_pookalam", "CDG-084", "watercolour", "International", None, "Europe", "Secular", "Gold", "Gold", "sunflower_wreath", "#8B6919", "#E5BD42", False, False, 87),
+        ("INT-085", "Heritage Bride - Red", "pranaya_cloud_scroll", "CDG-085", "traditional-indian", "International", None, "Asia", "Secular", "Traditional", "Red", "heritage_brocade", "#881D24", "#D2A445", False, False, 87),
+        ("INT-086", "Toile Heritage II - Red", "porcelain_toile", "CDG-086", "vintage", "International", None, "Asia", "Secular", "Red", "Red", "porcelain_toile", "#811D25", "#D0A382", False, False, 86),
+        ("INT-087", "Casa Colonial - Yellow", "pranaya_fiesta_banners", "CDG-087", "destination-wedding", "Mexico", None, "North America", "Secular", "Floral", "Gold", "sunflower_wreath", "#8C5819", "#E2B23E", False, False, 86),
+        ("INT-088", "Folk Garden - Blue", "porcelain_toile", "CDG-088", "illustration", "International", None, "Europe", "Secular", "Floral", "Blue", "porcelain_toile", "#1D4472", "#9FB9D6", False, False, 86),
+        ("INT-089", "Toile Heritage II - Pink", "porcelain_toile", "CDG-089", "vintage", "International", None, "Asia", "Secular", "Floral", "Pink", "porcelain_toile", "#8A4557", "#D8B4BE", False, False, 85),
+        ("INT-090", "Toile Heritage - Brown", "porcelain_toile", "CDG-090", "vintage", "International", None, "Asia", "Secular", "Floral", "Brown", "porcelain_toile", "#5D4232", "#C6A66B", False, False, 85),
+        ("INT-091", "Wanderer - Brown", "pranaya_pampas_arch", "CDG-091", "bohemian", "International", None, "Middle East", "Secular", "Boho", "Brown", "boho_pampas", "#5E4130", "#C89D72", False, False, 86),
+        ("INT-092", "Fiesta Banners - Orange", "pranaya_fiesta_banners", "CDG-092", "destination-wedding", "Mexico", None, "North America", "Secular", "Floral", "Gold", "sunflower_wreath", "#B3421B", "#E6A635", False, False, 86),
+        ("INT-093", "Marigold Fiesta - Yellow", "pranaya_fiesta_banners", "CDG-093", "destination-wedding", "Mexico", None, "North America", "Secular", "Floral", "Gold", "sunflower_wreath", "#9A6216", "#E5B438", False, False, 85),
+        ("INT-094", "Imperial Union IV - Red", "pranaya_cloud_scroll", "CDG-094", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Red", "dragon_phoenix_crest", "#82141B", "#D6AF46", False, False, 90),
+        ("INT-095", "Imperial Union III - Red", "pranaya_cloud_scroll", "CDG-095", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Red", "dragon_phoenix_crest", "#86161F", "#D6AD46", False, False, 89),
+        ("INT-096", "Heartline - Red", "pranaya_heart_doodles", "CDG-096", "illustration", "International", None, "Asia", "Secular", "Red", "Red", "double_happiness_seal", "#8C1A23", "#D69E7A", False, False, 87),
+        ("INT-097", "Imperial Robe - Red", "pranaya_cloud_scroll", "CDG-097", "illustration", "International", None, "Asia", "Secular", "Traditional", "Red", "heritage_brocade", "#7B1721", "#D4AC45", False, False, 88),
+        ("INT-098", "Twin Phoenix Crest - Green", "pranaya_cloud_scroll", "CDG-098", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Green", "dragon_phoenix_crest", "#164638", "#CFA64D", False, False, 87),
+        ("INT-099", "Twin Phoenix Crest - Red", "pranaya_cloud_scroll", "CDG-099", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Red", "dragon_phoenix_crest", "#84171F", "#D2A748", False, False, 88),
+        ("INT-100", "Imperial Union II - Red", "pranaya_cloud_scroll", "CDG-100", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Red", "dragon_phoenix_crest", "#7E171E", "#D6AD46", False, False, 89),
+        ("INT-101", "Imperial Union - Black", "pranaya_cloud_scroll", "CDG-101", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Black", "dragon_phoenix_crest", "#1F1F22", "#D4AC45", False, False, 89),
+        ("INT-102", "Twin Dragon Crest - Red", "pranaya_cloud_scroll", "CDG-102", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Red", "dragon_phoenix_crest", "#8A1922", "#D6AE47", False, False, 88),
+        ("INT-103", "Twin Dragon Crest - Blue", "pranaya_cloud_scroll", "CDG-103", "illustration", "International", None, "Asia", "Secular", "Dragon Phoenix", "Blue", "dragon_phoenix_crest", "#183B66", "#CFA64D", False, False, 87),
+    ]
+
+    for code, name, background, legacy_code, cat_slug, country, state, region, religion, style, color, motif, primary, accent, supports_hero, featured, pop in international_collection:
+        t_item = _tpl(
+            code,
+            name,
+            cat_slug,
+            country=country,
+            state=state,
+            region=region,
+            religion=religion,
+            style=style,
+            color=color,
+            is_premium=True,
+            is_featured=featured,
+            motif=motif,
+            primary=primary,
+            accent=accent,
+            popularity=pop,
+            price_minor=149900,
+            tradition_type="modern" if style in ("Minimalist",) else "traditional",
+            luxury_tier="royal" if style in ("Royal European", "Gold") else "luxury",
+        )
+        t_item["design_config"]["supports_hero_photo"] = supports_hero
+        t_item["design_config"]["background"] = background
+        if code in FLAGSHIP_CODES:
+            t_item["design_config"]["presentation"] = "flagship"
+            t_item["design_config"]["script_font"] = '"Pinyon Script", "Cormorant Garamond", cursive'
+        t_item["legacy_code"] = legacy_code
+        items.append(t_item)
+
+    # One sample couple and date per template, drawn on the card and reused by the live demo.
+    for it in items:
+        sample = sample_details(it)
+        it["design_config"]["sample"] = sample
+        it["sample_couple"] = f"{sample['bride']} & {sample['groom']}"
+        it["sample_date"] = date_label(sample["date"])
 
     return items

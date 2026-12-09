@@ -1,5 +1,5 @@
 import React from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/authStore";
 import { SiteLayout } from "@/components/layout/SiteLayout";
@@ -17,6 +17,7 @@ import { TemplateDetailPage } from "@/features/templates/TemplateDetailPage";
 import { InvitationBuilderPage } from "@/features/invitations/InvitationBuilderPage";
 import {
   FamilyContributorPage,
+  JoinCoEditPage,
   PublicInvitationPage,
 } from "@/features/invitations/PublicInvitationPage";
 import { GuestManagerPage } from "@/features/guests/GuestManagerPage";
@@ -24,12 +25,22 @@ import { VideoMarketplacePage } from "@/features/videos/VideoMarketplacePage";
 import { VideoOrderWizardPage } from "@/features/videos/VideoOrderWizardPage";
 import { CustomerDashboardPage } from "@/features/dashboard/CustomerDashboardPage";
 import { AdminDashboardPage } from "@/features/admin/AdminDashboardPage";
+import { TemplateDemoPage } from "@/features/templates/demo/TemplateDemo";
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { retry: 1, staleTime: 30_000 },
   },
 });
+
+/** Every page (and every template) opens at the top. */
+const ScrollToTop: React.FC = () => {
+  const { pathname } = useLocation();
+  React.useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+};
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { accessToken } = useAuthStore();
@@ -46,9 +57,12 @@ const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 };
 
 export const AppRoutes: React.FC = () => (
+  <>
+  <ScrollToTop />
   <Routes>
     {/* Public Guest Invitation Pages (standalone without SaaS header chrome) */}
     <Route path="/i/:slug" element={<PublicInvitationPage />} />
+    <Route path="/templates/:slug/demo" element={<TemplateDemoPage />} />
     <Route path="/contribute/:token" element={<FamilyContributorPage />} />
 
     {/* Main Platform Shell */}
@@ -68,9 +82,14 @@ export const AppRoutes: React.FC = () => (
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
-      {/* Customer Protected Routes */}
-      <Route path="/builder/:id" element={<RequireAuth><InvitationBuilderPage /></RequireAuth>} />
-      <Route path="/dashboard" element={<RequireAuth><CustomerDashboardPage initialTab="overview" /></RequireAuth>} />
+      {/* Guest-First Instant Builder & Dashboard Routes (no mandatory login required) */}
+      <Route path="/edit" element={<InvitationBuilderPage />} />
+      <Route path="/edit/:id" element={<InvitationBuilderPage />} />
+      <Route path="/builder/:id" element={<InvitationBuilderPage />} />
+      <Route path="/join-invite/:token" element={<JoinCoEditPage />} />
+      <Route path="/dashboard" element={<CustomerDashboardPage initialTab="overview" />} />
+
+      {/* Customer Cloud-Protected Routes */}
       <Route path="/dashboard/videos" element={<RequireAuth><CustomerDashboardPage initialTab="videos" /></RequireAuth>} />
       <Route path="/dashboard/support" element={<RequireAuth><CustomerDashboardPage initialTab="support" /></RequireAuth>} />
       <Route path="/dashboard/invitations/:id/guests" element={<RequireAuth><GuestManagerPage /></RequireAuth>} />
@@ -81,6 +100,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="*" element={<Navigate to="/" replace />} />
     </Route>
   </Routes>
+  </>
 );
 
 export const App: React.FC = () => (

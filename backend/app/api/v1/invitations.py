@@ -1,5 +1,6 @@
 """Invitation Builder, Live Editor, Photo/Audio/QR, Versioning, Publishing, and Public View APIs."""
 
+from datetime import timedelta, timezone
 import io
 import re
 import secrets
@@ -8,14 +9,14 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
 import qrcode
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import AuthContext, get_current_auth
 from app.core.config import get_settings
 from app.core.database import get_db, utcnow
 from app.core.exceptions import AppException, ConflictError, NotFoundError
-from app.core.security import validate_upload_content
+from app.core.security import generate_secure_token, validate_upload_content
 from app.integrations.storage import build_storage_key, get_storage_provider
 from app.models import (
     Guest,
@@ -28,6 +29,7 @@ from app.models import (
     InvitationCustomisation,
     InvitationEvent,
     InvitationFamilyDetail,
+    InvitationMember,
     InvitationMusic,
     InvitationPhoto,
     InvitationPublishHistory,
@@ -41,11 +43,15 @@ from app.schemas.invitations import (
     EventPayload,
     EventReorderRequest,
     ExportRequest,
+    ImportLocalDraftRequest,
     InvitationCreateRequest,
     InvitationUpdateRequest,
+    MemberInviteRequest,
     PhotoReorderRequest,
+    PublishInvitationRequest,
     SwitchTemplateRequest,
 )
+from app.seed.music_library_data import CURATED_MUSIC_LIBRARY
 from app.services.notification_service import create_in_app_notification, dispatch_templated_email
 from app.workers.tasks import (
     generate_invitation_mp4_task,
@@ -55,43 +61,8 @@ from app.workers.tasks import (
 
 router = APIRouter(tags=["Invitations"])
 
-CURATED_MUSIC_LIBRARY = [
-    {
-        "id": "track-kasavu-flute",
-        "title": "Malabar Morning Flute",
-        "artist": "Pranaya Classical Ensemble",
-        "mood": "Serene South Indian Traditional",
-        "duration_seconds": 145,
-        "preview_frequency": 432,
-    },
-    {
-        "id": "track-shehnai-royal",
-        "title": "Udaipur Royal Shehnai",
-        "artist": "Heritage Strings & Winds",
-        "mood": "Grand Ceremonial",
-        "duration_seconds": 162,
-        "preview_frequency": 528,
-    },
-    {
-        "id": "track-ivory-strings",
-        "title": "Ivory Quartet Waltz",
-        "artist": "Chamber Strings",
-        "mood": "Romantic Western Editorial",
-        "duration_seconds": 180,
-        "preview_frequency": 440,
-    },
-    {
-        "id": "track-sitar-dusk",
-        "title": "Garden Sitar Reverie",
-        "artist": "Ananda Acoustic",
-        "mood": "Warm Acoustic Fusion",
-        "duration_seconds": 154,
-        "preview_frequency": 396,
-    },
-]
-
 DEFAULT_SECTION_ORDER = [
-    "hero", "couple", "family", "countdown", "story", "events", "gallery", "maps", "rsvp", "wishes", "gift", "music"
+    "hero", "couple", "family", "countdown", "story", "events", "gallery", "maps", "dress_code", "schedule", "rsvp", "wishes", "gift", "thank_you", "music"
 ]
 
 
@@ -131,7 +102,17 @@ def _hydrate_invitation_stmt(inv_id: uuid.UUID | None = None, slug: str | None =
 
 def _get_owned_invitation(db: Session, inv_id: uuid.UUID, user_id: uuid.UUID) -> Invitation:
     inv = db.scalar(_hydrate_invitation_stmt(inv_id=inv_id))
-    if not inv or inv.user_id != user_id:
+    if not inv:
+        raise NotFoundError("Invitation not found.")
+    if inv.user_id == user_id:
+        return inv
+    member = db.scalar(
+        select(InvitationMember).where(
+            InvitationMember.invitation_id == inv.id,
+            InvitationMember.user_id == user_id,
+        )
+    )
+    if not member:
         raise NotFoundError("Invitation not found.")
     return inv
 
@@ -166,6 +147,12 @@ def _serialize_invitation(db: Session, inv: Invitation, include_private_urls: bo
         "time_format": inv.time_format,
         "wedding_date": inv.wedding_date.isoformat() if inv.wedding_date else None,
         "is_paid": inv.is_paid,
+        "is_trial": inv.is_trial,
+        "trial_started_at": inv.trial_started_at.isoformat() if inv.trial_started_at else None,
+        "trial_expires_at": inv.trial_expires_at.isoformat() if inv.trial_expires_at else None,
+        "trial_guest_limit": inv.trial_guest_limit,
+        "trial_views_used": inv.trial_views_used,
+        "co_edit_token": inv.co_edit_token,
         "guest_limit": inv.guest_limit,
         "published_at": inv.published_at.isoformat() if inv.published_at else None,
         "view_count": inv.view_count,
@@ -258,6 +245,8 @@ def _serialize_invitation(db: Session, inv: Invitation, include_private_urls: bo
             "is_enabled": music.is_enabled if music else True,
             "volume_percent": music.volume_percent if music else 65,
             "autoplay_after_interaction": music.autoplay_after_interaction if music else True,
+            "music_start_sec": music.music_start_sec if music else 0,
+            "music_end_sec": music.music_end_sec if music else None,
             "audio_url": _photo_url(music.audio_storage_key) if music and music.audio_storage_key else None,
         },
         "sections": [
@@ -315,8 +304,130 @@ def _create_version_snapshot(db: Session, inv: Invitation, actor_id: uuid.UUID, 
 
 
 @router.get("/invitations/music-library", response_model=APIResponse[list[dict]])
-def list_curated_music():
+def list_curated_music(q: str | None = None):
+    if q:
+        low = q.strip().lower()
+        return APIResponse(
+            data=[
+                t for t in CURATED_MUSIC_LIBRARY
+                if low in t["title"].lower() or low in t["artist"].lower() or low in t["mood"].lower()
+            ]
+        )
     return APIResponse(data=CURATED_MUSIC_LIBRARY)
+
+
+@router.post("/invitations/import-local-draft", response_model=APIResponse[dict])
+def import_local_draft(
+    payload: ImportLocalDraftRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Persist a guest's localStorage draft into their authenticated account without losing any edits."""
+    tpl = None
+    try:
+        tpl_uuid = uuid.UUID(payload.template_slug_or_id)
+        tpl = db.get(Template, tpl_uuid)
+    except ValueError:
+        tpl = db.scalar(select(Template).where(Template.slug == payload.template_slug_or_id))
+    if not tpl:
+        tpl = db.scalar(select(Template).where(Template.is_active.is_(True)).limit(1))
+    if not tpl:
+        raise NotFoundError("No active template found.")
+
+    slug = _unique_slug(db, payload.title)
+    inv = Invitation(
+        user_id=auth.user.id,
+        template_id=tpl.id,
+        slug=slug,
+        title=payload.title.strip(),
+        status="draft",
+        wedding_category=payload.wedding_category,
+        religion_style=payload.religion_style,
+        invitation_language=payload.invitation_language,
+        website_timezone=payload.website_timezone,
+        time_format=payload.time_format,
+        wedding_date=payload.wedding_date,
+        is_paid=not tpl.is_premium,
+        guest_limit=200,
+    )
+    db.add(inv)
+    db.flush()
+
+    cd = payload.couple_details
+    db.add(
+        InvitationCoupleDetail(
+            invitation_id=inv.id,
+            **(cd.model_dump() if cd else {"invitation_wording": "Together with our families, we joyfully invite you to celebrate our wedding."}),
+        )
+    )
+    fd = payload.family_details
+    db.add(
+        InvitationFamilyDetail(
+            invitation_id=inv.id,
+            **(fd.model_dump() if fd else {"show_family_section": True}),
+        )
+    )
+    m = payload.music
+    db.add(
+        InvitationMusic(
+            invitation_id=inv.id,
+            **(m.model_dump() if m else {"source_type": "library", "library_track_id": CURATED_MUSIC_LIBRARY[0]["id"], "track_title": CURATED_MUSIC_LIBRARY[0]["title"], "artist_name": CURATED_MUSIC_LIBRARY[0]["artist"]}),
+        )
+    )
+    cs = payload.customisations
+    db.add(
+        InvitationCustomisation(
+            invitation_id=inv.id,
+            **(cs.model_dump() if cs else {}),
+        )
+    )
+    for idx, ev in enumerate(payload.events):
+        db.add(InvitationEvent(invitation_id=inv.id, **{**ev.model_dump(exclude={"id"}), "sort_order": idx}))
+    sec_keys = payload.sections or [
+        {"section_key": k, "is_visible": k not in ("dress_code", "schedule"), "sort_order": i}
+        for i, k in enumerate(DEFAULT_SECTION_ORDER)
+    ]
+    for idx, s in enumerate(sec_keys):
+        if isinstance(s, dict):
+            db.add(InvitationSection(invitation_id=inv.id, **s))
+        else:
+            db.add(InvitationSection(invitation_id=inv.id, **s.model_dump()))
+
+    db.commit()
+    hydrated = _get_owned_invitation(db, inv.id, auth.user.id)
+    _create_version_snapshot(db, hydrated, auth.user.id, "Imported from guest device draft")
+    db.commit()
+    return APIResponse(message="Draft saved permanently to your account.", data=_serialize_invitation(db, hydrated))
+
+
+@router.post("/invitations/join/{co_edit_token}", response_model=APIResponse[dict])
+def join_co_edit_invitation(
+    co_edit_token: str,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    inv = db.scalar(select(Invitation).where(Invitation.co_edit_token == co_edit_token, Invitation.deleted_at.is_(None)))
+    if not inv:
+        raise NotFoundError("Co-editing invitation link is invalid or revoked.")
+    if inv.user_id != auth.user.id:
+        existing = db.scalar(
+            select(InvitationMember).where(
+                InvitationMember.invitation_id == inv.id,
+                InvitationMember.user_id == auth.user.id,
+            )
+        )
+        if not existing:
+            db.add(
+                InvitationMember(
+                    invitation_id=inv.id,
+                    user_id=auth.user.id,
+                    invited_email=auth.user.email,
+                    role="editor",
+                    status="accepted",
+                )
+            )
+            db.commit()
+    return APIResponse(message="Joined invitation as co-editor.", data={"invitation_id": str(inv.id)})
 
 
 @router.post("/invitations", response_model=APIResponse[dict])
@@ -417,9 +528,15 @@ def create_invitation(
 
 @router.get("/invitations", response_model=APIResponse[list[dict]])
 def list_my_invitations(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
+    shared_ids = select(InvitationMember.invitation_id).where(
+        or_(InvitationMember.user_id == auth.user.id, InvitationMember.invited_email == auth.user.email)
+    )
     invs = db.scalars(
         select(Invitation)
-        .where(Invitation.user_id == auth.user.id, Invitation.deleted_at.is_(None))
+        .where(
+            Invitation.deleted_at.is_(None),
+            or_(Invitation.user_id == auth.user.id, Invitation.id.in_(shared_ids)),
+        )
         .options(
             selectinload(Invitation.template),
             selectinload(Invitation.couple_details),
@@ -438,6 +555,10 @@ def list_my_invitations(auth: AuthContext = Depends(get_current_auth), db: Sessi
                 "title": inv.title,
                 "status": inv.status,
                 "is_paid": inv.is_paid,
+                "is_trial": inv.is_trial,
+                "trial_expires_at": inv.trial_expires_at.isoformat() if inv.trial_expires_at else None,
+                "trial_guest_limit": inv.trial_guest_limit,
+                "trial_views_used": inv.trial_views_used,
                 "wedding_date": inv.wedding_date.isoformat() if inv.wedding_date else None,
                 "created_at": inv.created_at.isoformat(),
                 "updated_at": inv.updated_at.isoformat(),
@@ -743,27 +864,42 @@ async def upload_gift_qr(
 @router.post("/invitations/{invitation_id}/publish", response_model=APIResponse[dict])
 def publish_invitation(
     invitation_id: uuid.UUID,
+    payload: PublishInvitationRequest | None = None,
     auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     inv = _get_owned_invitation(db, invitation_id, auth.user.id)
+    settings = get_settings()
+    start_trial = bool(payload and payload.start_trial)
+
     if inv.template and inv.template.is_premium and not inv.is_paid:
-        raise AppException(
-            "This premium template requires checkout completion before publishing.",
-            status_code=402,
-            code="PAYMENT_REQUIRED",
-        )
+        if start_trial:
+            now = utcnow()
+            inv.is_trial = True
+            if not inv.trial_started_at:
+                inv.trial_started_at = now
+                inv.trial_expires_at = now + timedelta(days=settings.TRIAL_DURATION_DAYS)
+                inv.trial_guest_limit = settings.TRIAL_GUEST_VIEW_LIMIT
+        else:
+            raise AppException(
+                "This premium template requires checkout completion before publishing.",
+                status_code=402,
+                code="PAYMENT_REQUIRED",
+            )
+    else:
+        inv.is_trial = False
+
     inv.status = "published"
     inv.published_at = utcnow()
     db.add(
         InvitationPublishHistory(
             invitation_id=inv.id,
-            action="published",
+            action="published_trial" if inv.is_trial else "published",
             actor_id=auth.user.id,
             slug_snapshot=inv.slug,
         )
     )
-    _create_version_snapshot(db, inv, auth.user.id, "Published live")
+    _create_version_snapshot(db, inv, auth.user.id, "Published live (trial)" if inv.is_trial else "Published live")
     create_in_app_notification(
         db,
         user_id=auth.user.id,
@@ -772,7 +908,6 @@ def publish_invitation(
         category="invitation",
         action_url=f"/i/{inv.slug}",
     )
-    settings = get_settings()
     dispatch_templated_email(
         db,
         user_id=auth.user.id,
@@ -787,7 +922,115 @@ def publish_invitation(
         fallback_html="<p>Hi {{full_name}}, your wedding invitation <strong>{{title}}</strong> is live at <a href='{{public_url}}'>{{public_url}}</a>.</p>",
     )
     db.commit()
-    return APIResponse(message="Invitation published.", data=_serialize_invitation(db, inv))
+    return APIResponse(
+        message="Free trial activated and invitation published!" if inv.is_trial else "Invitation published.",
+        data=_serialize_invitation(db, inv),
+    )
+
+
+@router.post("/invitations/{invitation_id}/start-trial", response_model=APIResponse[dict])
+def start_invitation_trial(
+    invitation_id: uuid.UUID,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    return publish_invitation(
+        invitation_id=invitation_id,
+        payload=PublishInvitationRequest(start_trial=True),
+        auth=auth,
+        db=db,
+    )
+
+
+@router.get("/invitations/{invitation_id}/members", response_model=APIResponse[dict])
+def list_invitation_members(
+    invitation_id: uuid.UUID,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    inv = _get_owned_invitation(db, invitation_id, auth.user.id)
+    if not inv.co_edit_token:
+        inv.co_edit_token = generate_secure_token(16)
+        db.commit()
+    members = db.scalars(select(InvitationMember).where(InvitationMember.invitation_id == inv.id)).all()
+    settings = get_settings()
+    return APIResponse(
+        data={
+            "co_edit_token": inv.co_edit_token,
+            "co_edit_url": f"{settings.FRONTEND_URL.rstrip('/')}/join-invite/{inv.co_edit_token}",
+            "members": [
+                {
+                    "id": str(m.id),
+                    "invited_email": m.invited_email,
+                    "role": m.role,
+                    "status": m.status,
+                }
+                for m in members
+            ],
+        }
+    )
+
+
+@router.post("/invitations/{invitation_id}/members", response_model=APIResponse[dict])
+def invite_co_editor(
+    invitation_id: uuid.UUID,
+    payload: MemberInviteRequest,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    inv = _get_owned_invitation(db, invitation_id, auth.user.id)
+    email = payload.email.lower().strip()
+    existing = db.scalar(
+        select(InvitationMember).where(
+            InvitationMember.invitation_id == inv.id,
+            InvitationMember.invited_email == email,
+        )
+    )
+    if existing:
+        return APIResponse(message="Partner already invited.", data={"id": str(existing.id)})
+    m = InvitationMember(
+        invitation_id=inv.id,
+        invited_email=email,
+        role=payload.role,
+        status="pending",
+    )
+    db.add(m)
+    db.commit()
+    return APIResponse(message=f"Co-edit invite sent to {email}.", data={"id": str(m.id), "invited_email": email})
+
+
+@router.post("/invitations/{invitation_id}/members/regenerate-link", response_model=APIResponse[dict])
+def regenerate_co_edit_link(
+    invitation_id: uuid.UUID,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    inv = _get_owned_invitation(db, invitation_id, auth.user.id)
+    inv.co_edit_token = generate_secure_token(16)
+    db.commit()
+    settings = get_settings()
+    return APIResponse(
+        message="Generated a new co-edit link (previous link revoked).",
+        data={
+            "co_edit_token": inv.co_edit_token,
+            "co_edit_url": f"{settings.FRONTEND_URL.rstrip('/')}/join-invite/{inv.co_edit_token}",
+        },
+    )
+
+
+@router.delete("/invitations/{invitation_id}/members/{member_id}", response_model=APIResponse[dict])
+def remove_co_editor(
+    invitation_id: uuid.UUID,
+    member_id: uuid.UUID,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    inv = _get_owned_invitation(db, invitation_id, auth.user.id)
+    m = db.get(InvitationMember, member_id)
+    if m and m.invitation_id == inv.id:
+        db.delete(m)
+        db.commit()
+    return APIResponse(message="Member removed.", data={"deleted": True})
 
 
 @router.post("/invitations/{invitation_id}/unpublish", response_model=APIResponse[dict])
@@ -1064,16 +1307,53 @@ def delete_invitation(
     return APIResponse(message="Invitation archived.", data={"deleted": True})
 
 
+@router.get("/public/invitations/{slug}/wish-suggestions", response_model=APIResponse[list[str]])
+def get_ai_wish_suggestions(
+    slug: str,
+    relationship: str = Query(default="A friend"),
+    tone: str = Query(default="All"),
+    db: Session = Depends(get_db),
+):
+    inv = db.scalar(_hydrate_invitation_stmt(slug=slug))
+    bride = (inv.couple_details.bride_display_name or inv.couple_details.bride_full_name or "Bride") if inv and inv.couple_details else "the Bride"
+    groom = (inv.couple_details.groom_display_name or inv.couple_details.groom_full_name or "Groom") if inv and inv.couple_details else "the Groom"
+
+    pool = [
+        ("Short", f"Wishing {bride} & {groom} a lifetime of love, laughter, and timeless memories!"),
+        ("Heartfelt", f"As {relationship.lower()}, seeing {bride} and {groom} begin this sacred chapter fills my heart with joy. May every season bring deeper grace."),
+        ("Funny", f"Congratulations {bride} & {groom}! Remember: a happy marriage is 50% love and 50% agreeing on what to eat for dinner."),
+        ("Rhymes", f"Two hearts united, skies shining bright—blessings on {bride} & {groom} from morning to night!"),
+        ("Classic lines", f"May your union be blessed with patience, prosperity, and endless warmth. Heartiest congratulations to {bride} & {groom}."),
+        ("Can't attend", f"Though distance keeps me away on your wedding day, I'm sending warmest hugs and blessings to {bride} & {groom}!"),
+        ("Religious", f"May the Almighty shower infinite grace, harmony, and peace upon {bride} & {groom} as two families unite today."),
+    ]
+    filtered = [msg for t_tag, msg in pool if tone == "All" or t_tag.lower() == tone.lower()]
+    if not filtered:
+        filtered = [msg for _, msg in pool]
+    return APIResponse(data=filtered)
+
+
 @router.get("/public/invitations/{slug}", response_model=APIResponse[dict])
 def get_public_invitation(
     slug: str,
     g: str | None = Query(default=None, description="Optional personalized guest invite token"),
     db: Session = Depends(get_db),
 ):
-    """Public guest endpoint: no login required; personalizes greeting & logs open telemetry."""
+    """Public guest endpoint: no login required; enforces trial quota & personalizes greeting."""
     inv = db.scalar(_hydrate_invitation_stmt(slug=slug))
     if not inv or inv.status != "published":
         raise NotFoundError("Wedding invitation not found or not currently published.")
+
+    now = utcnow()
+    trial_expired = False
+    if inv.is_trial and not inv.is_paid:
+        exp = inv.trial_expires_at
+        if exp and exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if (exp and now > exp) or (inv.trial_views_used >= inv.trial_guest_limit):
+            trial_expired = True
+        else:
+            inv.trial_views_used += 1
 
     inv.view_count += 1
     personalized_guest = None
@@ -1127,6 +1407,7 @@ def get_public_invitation(
         payload["customisations"]["gift_qr_url"] = None
         payload["customisations"]["gift_bank_details"] = {}
 
+    payload["trial_expired"] = trial_expired
     payload["personalized_guest"] = personalized_guest
     payload["wishes"] = [
         {

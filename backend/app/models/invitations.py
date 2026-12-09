@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -49,6 +50,12 @@ class Invitation(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
         Uuid(as_uuid=True), ForeignKey("pricing_plans.id", ondelete="SET NULL"), nullable=True
     )
     is_paid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_trial: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    trial_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_guest_limit: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    trial_views_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    co_edit_token: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
     guest_limit: Mapped[int] = mapped_column(Integer, default=150, nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -219,6 +226,8 @@ class InvitationMusic(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     volume_percent: Mapped[int] = mapped_column(Integer, default=65, nullable=False)
     autoplay_after_interaction: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    music_start_sec: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    music_end_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     invitation: Mapped["Invitation"] = relationship(back_populates="music")
 
@@ -300,3 +309,18 @@ class InvitationPublishHistory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     notes: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
     invitation: Mapped["Invitation"] = relationship(back_populates="publish_history")
+
+
+class InvitationMember(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "invitation_members"
+    __table_args__ = (UniqueConstraint("invitation_id", "invited_email"),)
+
+    invitation_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("invitations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    invited_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="editor", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
