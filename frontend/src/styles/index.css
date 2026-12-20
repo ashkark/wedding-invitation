@@ -51,3 +51,41 @@
 @media (prefers-reduced-motion: reduce) {
   .amb-fall, .amb-rise, .amb-sway, .amb-twinkle { animation: none; display: none; }
 }
+
+/* Modern scrollbars in every popup: thin, rounded, no arrows, quiet until hovered. */
+[aria-modal="true"],
+[aria-modal="true"] * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(23, 63, 53, 0.28) transparent;
+}
+[aria-modal="true"] ::-webkit-scrollbar,
+[aria-modal="true"]::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+[aria-modal="true"] ::-webkit-scrollbar-track,
+[aria-modal="true"]::-webkit-scrollbar-track {
+  background: transparent;
+}
+[aria-modal="true"] ::-webkit-scrollbar-thumb,
+[aria-modal="true"]::-webkit-scrollbar-thumb {
+  background-color: rgba(23, 63, 53, 0.25);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+[aria-modal="true"] ::-webkit-scrollbar-thumb:hover,
+[aria-modal="true"]::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(23, 63, 53, 0.45);
+}
+[aria-modal="true"] ::-webkit-scrollbar-button,
+[aria-modal="true"]::-webkit-scrollbar-button {
+  display: none;
+}
+/* On coloured full-screen backdrops a light thumb reads better. */
+[data-scroll-tone="light"] {
+  scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
+}
+[data-scroll-tone="light"]::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.35);
+}

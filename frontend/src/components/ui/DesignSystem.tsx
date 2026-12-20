@@ -284,7 +284,7 @@ export const Drawer: React.FC<{
 }> = ({ open, onClose, title, children }) => {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-charcoal/40 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex justify-end bg-charcoal/40 backdrop-blur-xs" role="dialog" aria-modal="true">
       <div className="h-full w-full max-w-md overflow-y-auto border-l border-gold/30 bg-ivory-paper p-6 shadow-2xl">
         <div className="mb-5 flex items-center justify-between border-b border-gold/20 pb-3">
           <h3 className="font-serif text-2xl font-semibold text-forest">{title}</h3>

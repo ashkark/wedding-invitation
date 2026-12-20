@@ -19,10 +19,11 @@ import {
   Wand2,
   Globe,
   Lock,
+  Languages,
 } from "lucide-react";
 import { InvitationData } from "@/types/api";
-import { formatRegionalDate, isRtlLang, t } from "@/utils/i18n";
-import { apiRequest } from "@/services/apiClient";
+import { formatRegionalDate, isRtlLang, LANGUAGE_OPTIONS, t } from "@/utils/i18n";
+import { suggestWishes, WISH_CATEGORIES, wishCategoryLabel, type WishCategory } from "./wishSuggestions";
 import { GiftMethodItem, ScheduleEntry } from "@/stores/localDraftStore";
 import { Button, Input, Select, Textarea } from "@/components/ui/DesignSystem";
 import { FallingPetals, FlagshipEnvelope, InvitationSection } from "@/components/invitation/FlagshipDecor";
@@ -34,29 +35,6 @@ interface ConfigurableInvitationViewProps {
   onSubmitRsvp?: (payload: any) => Promise<void>;
   onSubmitWish?: (payload: any) => Promise<void>;
 }
-
-const OFFLINE_WISH_BANK: Record<string, string[]> = {
-  warm: [
-    "Wishing you a lifetime of love, gentle mornings, and shared laughter on this new journey together.",
-    "May every chapter of your marriage shine brighter than today. Sending heartfelt blessings to both families!",
-    "So grateful to celebrate your union. May peace, warmth, and enduring joy always fill your home.",
-  ],
-  traditional: [
-    "May the Almighty shower eternal grace, prosperity, and harmony upon your sacred bond of marriage.",
-    "Heartfelt Shubh Vivah blessings for a luminous life together rooted in respect and devotion.",
-    "Wishing the newlyweds lifelong health, harmony, and abundant blessings from all elders.",
-  ],
-  poetic: [
-    "Two souls, one timeless melody—may your love deepen with every season you walk hand in hand.",
-    "From this sacred day onward, may your story unfold like a sunlit garden in eternal bloom.",
-    "Here is to quiet evenings, bold adventures, and a love that only grows kinder with time.",
-  ],
-  playful: [
-    "Congrats to my favorite duo! Wishing you unlimited coffee dates, epic travels, and zero arguments over the remote!",
-    "Officially locked in for life! So thrilled to dance the night away celebrating the two of you.",
-    "Best wishes to the bride and groom—may your love stay sweet and your anniversary trips stay frequent!",
-  ],
-};
 
 function buildCalendarMonth(dateStr: string | null) {
   const parsed = dateStr ? new Date(`${dateStr}T12:00:00`) : new Date();
@@ -216,9 +194,8 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
   const [wishMsg, setWishMsg] = useState("");
   const [wishSending, setWishSending] = useState(false);
   const [wishAssistOpen, setWishAssistOpen] = useState(false);
-  const [wishTone, setWishTone] = useState<"warm" | "traditional" | "poetic" | "playful">("warm");
-  const [wishSuggestions, setWishSuggestions] = useState<string[]>(OFFLINE_WISH_BANK.warm);
-  const [loadingWishes, setLoadingWishes] = useState(false);
+  const [wishTone, setWishTone] = useState<WishCategory>("warm");
+  const [wishLang, setWishLang] = useState<string | null>(null); // null: follow the invitation's language
 
   useEffect(() => {
     if (!invitation.wedding_date) return;
@@ -297,27 +274,6 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
     setPlaying(true);
   };
 
-  const fetchWishSuggestions = async (toneChoice: "warm" | "traditional" | "poetic" | "playful") => {
-    setWishTone(toneChoice);
-    setLoadingWishes(true);
-    try {
-      if (invitation.slug && !invitation.id.startsWith("local-")) {
-        const res = await apiRequest<string[]>(
-          `/public/invitations/${invitation.slug}/wish-suggestions?relationship=${encodeURIComponent(wishRel || "friend")}&tone=${toneChoice}`,
-          { skipAuth: true }
-        );
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          setWishSuggestions(res.data);
-          return;
-        }
-      }
-      setWishSuggestions(OFFLINE_WISH_BANK[toneChoice] || OFFLINE_WISH_BANK.warm);
-    } catch {
-      setWishSuggestions(OFFLINE_WISH_BANK[toneChoice] || OFFLINE_WISH_BANK.warm);
-    } finally {
-      setLoadingWishes(false);
-    }
-  };
 
   const visibleSections = new Set(
     (invitation.sections || []).filter((s) => s.is_visible).map((s) => s.section_key)
@@ -1200,7 +1156,7 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
                     onClick={() => {
                       const next = !wishAssistOpen;
                       setWishAssistOpen(next);
-                      if (next) fetchWishSuggestions(wishTone);
+
                     }}
                     className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium hover:opacity-80"
                     style={{ borderColor: accent, color: primary }}
@@ -1208,45 +1164,64 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
                     <Wand2 className="h-3 w-3" /> Suggest a Wish
                   </button>
                 </div>
-                {wishAssistOpen && (
-                  <div className="rounded-xl border bg-white/90 p-3 space-y-2" style={{ borderColor: `${accent}66` }}>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(["warm", "traditional", "poetic", "playful"] as const).map((tn) => (
+                {wishAssistOpen && (() => {
+                  const sLang = wishLang || lang;
+                  const sRtl = isRtlLang(sLang);
+                  return (
+                  <div className="rounded-xl border bg-white/90 p-3 space-y-2.5" style={{ borderColor: `${accent}66` }} data-testid="wish-suggestions">
+                    <label className="flex items-center gap-2 text-[11px] font-medium opacity-80">
+                      <Languages className="h-3.5 w-3.5" />
+                      <select
+                        aria-label="Suggestion language"
+                        value={sLang}
+                        onChange={(e) => setWishLang(e.target.value)}
+                        className="rounded-full border bg-white px-2 py-0.5 text-[11px] focus:outline-none"
+                        style={{ borderColor: accent, color: primary }}
+                      >
+                        {LANGUAGE_OPTIONS.map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.native}
+                            {o.native !== o.label ? ` · ${o.label}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Wish style" dir={sRtl ? "rtl" : "ltr"}>
+                      {WISH_CATEGORIES.map((tn) => (
                         <button
                           key={tn}
                           type="button"
-                          onClick={() => fetchWishSuggestions(tn)}
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] capitalize ${
-                            wishTone === tn ? "font-semibold text-white" : "border"
-                          }`}
+                          role="tab"
+                          aria-selected={wishTone === tn}
+                          onClick={() => setWishTone(tn)}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] ${wishTone === tn ? "font-semibold text-white" : "border"}`}
                           style={wishTone === tn ? { backgroundColor: primary } : { borderColor: accent, color: primary }}
                         >
-                          {tn}
+                          {wishCategoryLabel(tn, sLang)}
                         </button>
                       ))}
                     </div>
                     <div className="space-y-1.5">
-                      {loadingWishes ? (
-                        <p className="text-xs opacity-60">Generating warm suggestions...</p>
-                      ) : (
-                        wishSuggestions.map((s, si) => (
-                          <button
-                            key={si}
-                            type="button"
-                            onClick={() => {
-                              setWishMsg(s);
-                              setWishAssistOpen(false);
-                            }}
-                            className="block w-full rounded-lg border border-gold/20 bg-ivory/60 px-2.5 py-1.5 text-left text-xs hover:bg-white"
-                          >
-                            “{s}”
-                          </button>
-                        ))
-                      )}
+                      {suggestWishes(wishTone, sLang, `${firstPerson} & ${secondPerson}`).map((s, si) => (
+                        <button
+                          key={`${sLang}-${wishTone}-${si}`}
+                          type="button"
+                          dir={sRtl ? "rtl" : "ltr"}
+                          onClick={() => {
+                            setWishMsg(s);
+                            setWishAssistOpen(false);
+                          }}
+                          className={`block w-full rounded-lg border border-gold/20 bg-ivory/60 px-2.5 py-1.5 text-xs leading-relaxed hover:bg-white ${sRtl ? "text-right" : "text-left"}`}
+                        >
+                          {s}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
                 <Textarea
+                  dir="auto"
                   placeholder="Write a warm blessing..."
                   required
                   rows={2}
@@ -1364,7 +1339,7 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
 
       {/* Trial Expired / Limit Reached Lock Overlay on Live View */}
       {isPublicLive && invitation.trial_expired && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm" role="dialog" aria-modal="true">
           <div className="max-w-md rounded-3xl border border-gold/40 bg-ivory p-8 text-center text-charcoal shadow-2xl space-y-3">
             <Lock className="mx-auto h-8 w-8 text-forest" />
             <h3 className="font-serif text-2xl font-semibold text-forest">Free Trial Limit Reached</h3>
@@ -1377,7 +1352,7 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
 
       {/* Gift Modal (when gift_display_mode === "gift_box" | "envelope") */}
       {giftModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4" role="dialog" aria-modal="true">
           <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-3xl border border-gold/30 bg-ivory p-6 text-charcoal shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-serif text-2xl font-semibold text-forest">
@@ -1432,7 +1407,7 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
 
       {/* RSVP Modal (when rsvp_display_style === "button") */}
       {rsvpModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4" role="dialog" aria-modal="true">
           <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-3xl border border-gold/30 bg-ivory p-6 text-charcoal shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-serif text-2xl font-semibold text-forest">{t(lang, "rsvpHeading")}</h3>
@@ -1447,7 +1422,7 @@ export const ConfigurableInvitationView: React.FC<ConfigurableInvitationViewProp
 
       {/* Lightbox Overlay */}
       {lightboxIdx !== null && invitation.photos[lightboxIdx] && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4" role="dialog" aria-modal="true">
           <button onClick={() => setLightboxIdx(null)} className="absolute right-5 top-5 rounded-full bg-white/15 p-2 text-white">
             <X className="h-6 w-6" />
           </button>

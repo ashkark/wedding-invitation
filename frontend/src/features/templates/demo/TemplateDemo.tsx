@@ -117,6 +117,7 @@ export const FullscreenDemo: React.FC<{ slug: string; onClose: () => void; onUse
       className="fixed inset-0 z-[80] overflow-y-auto overscroll-contain"
       style={{ backgroundColor: primary }}
       data-testid="fullscreen-demo"
+      data-scroll-tone="light"
     >
       <PrimaryBackdrop primary={primary} accent={accent} className="fixed" />
       <AmbientParticles motif={motif} primary={primary} accent={accent} count={24} className="fixed inset-0" />
